@@ -1,0 +1,74 @@
+name: home-lab-temporal
+services:
+  postgres:
+    image: postgres:16.11
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_PASSWORD: ${HOMELAB_TEMPORAL_DB_PASSWORD:?Set a private database password}
+      POSTGRES_DB: postgres
+    volumes:
+      - temporal-postgres:/var/lib/postgresql/data
+      - ./temporal-init.sql:/docker-entrypoint-initdb.d/temporal-init.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U temporal -d postgres]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  schema:
+    image: temporalio/admin-tools:1.32.2
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SQL_PASSWORD: ${HOMELAB_TEMPORAL_DB_PASSWORD:?Set a private database password}
+    volumes:
+      - ./temporal-schema.sh:/scripts/temporal-schema.sh:ro
+    entrypoint: [/bin/sh, /scripts/temporal-schema.sh]
+  temporal:
+    image: temporalio/server:1.32.2
+    restart: unless-stopped
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${HOMELAB_TEMPORAL_DB_PASSWORD:?Set a private database password}
+      POSTGRES_SEEDS: postgres
+      BIND_ON_IP: 0.0.0.0
+      NUM_HISTORY_SHARDS: 512
+    volumes:
+      - ./temporal-dynamicconfig.yml:/etc/temporal/config/dynamicconfig/docker.yaml:ro
+    ports:
+      - 127.0.0.1:7233:7233
+    healthcheck:
+      test: [CMD, nc, -z, localhost, '7233']
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+  namespace:
+    image: temporalio/admin-tools:1.32.2
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - temporal operator namespace describe --namespace home-lab >/dev/null 2>&1 || temporal operator namespace create --namespace home-lab --retention 7d
+  ui:
+    image: temporalio/ui:2.56.1
+    restart: unless-stopped
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://127.0.0.1:8233
+    ports:
+      - 127.0.0.1:8233:8080
+volumes:
+  temporal-postgres:

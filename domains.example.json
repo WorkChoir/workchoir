@@ -1,0 +1,25 @@
+{
+  "domains": [
+    {
+      "id": "editorial",
+      "name": "Editorial studio",
+      "archetype": "Publishing",
+      "objective": "Prepare useful, evidence-backed ideas and drafts for owner review.",
+      "resources": [],
+      "researchSources": [
+        { "name": "Public publication", "url": "https://example.org/" }
+      ]
+    },
+    {
+      "id": "application",
+      "name": "Application studio",
+      "objective": "Deliver reviewed improvements across backend and interface work.",
+      "enabled": false,
+      "disabledReason": "Configure private repository paths before enabling this Domain.",
+      "resources": [
+        { "id": "backend", "kind": "repository", "name": "Backend", "repositoryPath": "/absolute/path/to/backend", "githubRepository": "example-owner/example-backend" },
+        { "id": "interface", "kind": "repository", "name": "Interface", "repositoryPath": "/absolute/path/to/interface", "githubRepository": "example-owner/example-interface" }
+      ]
+    }
+  ]
+}

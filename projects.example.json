@@ -1,0 +1,18 @@
+{
+  "projects": [
+    {
+      "id": "example-project",
+      "name": "Example Project",
+      "archetype": "Software",
+      "description": "A privately configured project managed through Home Lab.",
+      "objective": "Prepare small, verifiable improvements for human review.",
+      "color": "#b3f68b",
+      "repositoryPath": "/absolute/path/to/example-project",
+      "githubRepository": "example-owner/example-repository",
+      "release": { "enabled": false, "baseBranch": "main", "mergeMethod": "squash" },
+      "executor": "codex",
+      "enabled": false,
+      "disabledReason": "Replace the repository bindings, verify local CLI prerequisites, and enable this project in private configuration."
+    }
+  ]
+}

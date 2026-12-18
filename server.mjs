@@ -1,0 +1,438 @@
+import http from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFile, mkdir, open, unlink } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { extname, join, resolve } from 'node:path';
+import { finished } from 'node:stream/promises';
+import { Store, AppError, digest } from './lib/store.mjs';
+import { Executor, createDemoRepository, available, runProcess, processEnv, inspectEvidence } from './lib/executor.mjs';
+import { ReleaseManager } from './lib/release.mjs';
+import { inspectReconciliation, synchronizeRepository } from './lib/reconciliation.mjs';
+import { readTrace } from './lib/trace.mjs';
+import { workflows, demoIssues } from './lib/catalog.mjs';
+import { createCodePreparer } from './lib/workflow-code.mjs';
+import { captureSources } from './lib/research-sources.mjs';
+import { DomainAPI } from './lib/domain-api.mjs';
+import { Planning } from './lib/planning.mjs';
+import { Guide } from './lib/guide.mjs';
+import { Documentation } from './lib/documentation.mjs';
+import { documentationModel } from './lib/documentation-model.mjs';
+import { TicketService } from './lib/tickets.mjs';
+import { EditorialService } from './lib/editorial.mjs';
+import { listDiagnostics, recordDiagnostic } from './lib/diagnostics.mjs';
+import { DispatchFailure } from './lib/workflow-engine.mjs';
+import { ExecutionCapacity } from './lib/execution-capacity.mjs';
+import { PlatformStore } from './lib/platform-store.mjs';
+import { DomainDirectory, loadDomainConfiguration, safeDomain } from './lib/domains.mjs';
+import { contextLimits, intakeBodyLimit, normalizeAttachments, readAttachment } from './lib/attachments.mjs';
+
+const contentTypes = new Map([
+  ['.html', 'text/html; charset=utf-8'],
+  ['.js', 'text/javascript; charset=utf-8'],
+  ['.css', 'text/css; charset=utf-8'],
+  ['.svg', 'image/svg+xml']
+]);
+
+// The trusted host supplies exact routes. Never turn a request path into a
+// filesystem path. Only the API can serve sessions or authenticated data.
+function uiFiles(assets = new Map()) {
+  const routes = new Map();
+  for (const [route, url] of assets) {
+    if (typeof route !== 'string' || !/^\/[A-Za-z0-9._/-]*$/.test(route) ||
+        route.startsWith('//') || route.split('/').some(s => s === '.' || s === '..') ||
+        route === '/api' || route.startsWith('/api/') ||
+        !(url instanceof URL) || url.protocol !== 'file:' || url.host || url.search || url.hash) {
+      throw new TypeError('Invalid UI asset route or file URL.');
+    }
+    const path = fileURLToPath(url);
+    const type = contentTypes.get(extname(path));
+    if (!type) throw new TypeError('Unsupported UI asset type.');
+    routes.set(route, { path, type });
+  }
+  return routes;
+}
+
+function safeCase(record, store) {
+  const { sourceRepository, reviewGitPath, contextPath, ...publicRecord } = record;
+  if (publicRecord.release) {
+    const { directory, ...release } = publicRecord.release;
+    publicRecord.release = release;
+  }
+  return { ...publicRecord, events: store.events(record.id) };
+}
+function json(response, status, value) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(value)); }
+async function body(request, maximum = 40_000) {
+  if (!request.headers['content-type']?.startsWith('application/json')) throw new AppError(415, 'content_type', 'Commands require JSON.');
+  request.setEncoding('utf8');
+  let content = '', bytes = 0;
+  // Destroying an unfinished HTTP request on iterator exit can strand
+  // server.close() on Node 22. The error handler owns the rejected stream.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > maximum) throw new AppError(413, 'body_too_large', 'The request exceeds the local intake limit.');
+    content += chunk;
+  }
+  try { const value = JSON.parse(content); if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error(); return value; }
+  catch { throw new AppError(400, 'invalid_json', 'Provide a JSON object.'); }
+}
+function requireText(value, name, maximum) {
+  if (typeof value !== 'string' || !value.trim() || value.length > maximum) throw new AppError(400, 'invalid_input', `${name} is required and must be at most ${maximum} characters.`);
+  return value.trim();
+}
+
+async function githubIssues(project) {
+  if (project.mode === 'demo') return demoIssues(project);
+  if (!project.githubRepository) throw new AppError(422, 'github_not_configured', 'This project has no GitHub repository binding.');
+  // The host chooses the repository. No arbitrary URL, method or shell reaches gh.
+  const result = await runProcess('gh', ['api', '--method', 'GET', `repos/${project.githubRepository}/issues?state=open&per_page=50`], {
+    timeout: 20_000,
+    env: processEnv(Object.fromEntries(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR'].filter(key => process.env[key]).map(key => [key, process.env[key]])))
+  });
+  if (result.code !== 0) throw new AppError(502, 'github_unavailable', 'GitHub could not be read. Check gh authentication and repository access locally.');
+  let items; try { items = JSON.parse(result.stdout); } catch { throw new AppError(502, 'github_response', 'GitHub returned an unreadable response.'); }
+  if (!Array.isArray(items)) throw new AppError(502, 'github_response', 'GitHub did not return an issue list.');
+  return items.filter(item => !item.pull_request).map(item => ({ number: item.number, title: String(item.title).slice(0, 250), body: String(item.body ?? '').slice(0, 20_000), url: item.html_url, updatedAt: item.updated_at, source: 'github', projectId: project.id, repository: project.githubRepository }));
+}
+
+export async function createWorkChoir(options = {}) {
+  const assets = uiFiles(options.assets);
+  const { configPath, demoDomains = [], productExamples = [] } = options;
+  const demo = !configPath && demoDomains.length > 0;
+  const dataDir = resolve(options.dataDir ?? '.workchoir');
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
+  const lockPath = join(dataDir, 'server.lock');
+  async function acquireLock() {
+    try { const handle = await open(lockPath, 'wx', 0o600); await handle.writeFile(String(process.pid)); await handle.close(); }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      const pid = Number(await readFile(lockPath, 'utf8'));
+      if (!Number.isInteger(pid) || pid <= 0) throw new Error('The local server lock is invalid. Inspect it before restarting.', { cause: error });
+      let alive = true; try { process.kill(pid, 0); } catch (check) { alive = check.code !== 'ESRCH'; }
+      if (alive) throw new Error('Another server owns this data directory.', { cause: error });
+      await unlink(lockPath); await acquireLock();
+    }
+  }
+  await acquireLock();
+  let store, platformStore, domains, domainAPI, executor, releases, server, temporal, relayTimer, editorial, guideTimer, checkingGuide;
+  let closing = false;
+  const workflowEngine = { state: 'unconfigured', reason: 'Configure and start the durable coordinator before running Domain workflows.' };
+  try {
+    const demoRepository = join(dataDir, 'demo-repository');
+    if (demo) await createDemoRepository(demoRepository);
+    platformStore = new PlatformStore(join(dataDir, 'platform.sqlite'));
+    domains = new DomainDirectory({ store: platformStore, configured: await loadDomainConfiguration(configPath, demoRepository, demoDomains) });
+    const projectFor = (id, record) => {
+      const binding = domains.repository(id, record?.repositoryBindingId, { legacy: !record?.domainId });
+      if (record?.bindingDigest && binding.bindingDigest !== record.bindingDigest) throw new AppError(409, 'binding_changed', 'The repository binding changed. Prepare new work with its current configuration.');
+      return binding;
+    };
+    store = new Store(join(dataDir, 'homelab.sqlite')); store.recover();
+    const capabilities = { codexAvailable: await available('codex'), githubAvailable: await available('gh') };
+    const limitations = [
+      'This local WorkChoir runtime persists records, uses a single executor and requires manual reconciliation after interruption.',
+      'Preparation is isolated. Accepted Development work has separate local application and GitHub release commands. Release can commit, open a PR and conditionally merge the exact approved commit without bypassing GitHub requirements.',
+      'PR observation runs while this local server is running, for 24 hours per authorization or resume. Missing CI, unreadable rules and unsupported policies prevent automatic merge. Existing branch workflows may deploy after merge.',
+      'Live execution needs an authenticated supported Codex CLI. Command networking, app connectors, browser/computer tools, plugins and hooks are disabled for the worker. Model requests still use the CLI account.',
+      'Live runs have a 10-minute timeout; a hard monetary cap is not available through this CLI adapter. Independent application tests may still be required.',
+      'After abrupt server termination an agent may remain running. Inspect and stop orphaned processes before starting new live work. Interrupted work is never automatically resumed.'
+    ];
+    const sessionToken = randomBytes(32).toString('hex');
+    const issueCache = new Map();
+    const rateLimit = new Map();
+    const capacity = new ExecutionCapacity(platformStore);
+    domainAPI = new DomainAPI({ store: platformStore, domains, dataDir, runtimeConfig: options.runtimeConfig, runtime: options.agentRuntime });
+    const tickets = new TicketService({ store: platformStore, domains, adapter: options.ticketAdapter });
+    const services = { store: platformStore, domains, cases: store, workflows: domainAPI.workflows,
+      fetchTicket: (domainId, ticket) => tickets.read(domainId, ticket), dataDir };
+    const planning = new Planning(services);
+    const guide = new Guide({ ...services, planning, capture: options.guideCapture ?? captureSources });
+    planning.guide = guide;
+    const model = options.documentationModel ?? documentationModel({ ...services, capacity, runtime: domainAPI.runtime });
+    const documentation = new Documentation({ ...services, planning, guide, model });
+    const managedDomains = () => domains.list().filter(d => d.documentation && (d.enabled || d.guideEnabled));
+    const discoveries = new Map();
+    function discover(id) {
+      if (!domains.get(id).documentation) return;
+      if (!discoveries.has(id)) discoveries.set(id, guide.discover(id).finally(() => discoveries.delete(id)));
+      return discoveries.get(id);
+    }
+    async function discoverAll() {
+      for (const domain of managedDomains()) {
+        if (closing) break;
+        try { await discover(domain.id); }
+        catch { console.error('Guide discovery deferred for %s. Check its source bindings.', domain.id); }
+      }
+    }
+    let writing;
+    function maintain() {
+      if (closing || writing) return;
+      writing = (async () => {
+        for (const domain of managedDomains()) {
+          if (closing || platformStore.get('workflowSlots', 'global').attemptId) break;
+          if (domain.documentation.model === 'codex' && !options.documentationModel &&
+            !platformStore.list('agents').some(a => a.domainId === domain.id && a.guideOnly && a.state === 'active')) continue;
+          try { await documentation.maintain(domain.id); }
+          catch { console.error('Guide generation deferred for %s. Check its sources and Agent.', domain.id); }
+        }
+      })().finally(() => { writing = null; });
+    }
+    domainAPI.workflows.onReview = run => planning.collect(run);
+    const temporalAddress = options.temporal?.address;
+    if (temporalAddress) {
+      const report = diagnostic => {
+        Object.assign(workflowEngine, { state: 'action_required', code: diagnostic.code, correlationId: diagnostic.correlationId, reason: diagnostic.cause + ' ' + diagnostic.recovery });
+      };
+      try {
+        const createTemporalRuntime = options.temporal?.createRuntime ?? (await import('./lib/temporal/worker.mjs')).createTemporalRuntime;
+        temporal = await createTemporalRuntime({ service: domainAPI.workflows, runtime: domainAPI.runtime, dataDir, sourceCapture: captureSources, codePrepare: createCodePreparer({ store, domains, dataDir, runtime: domainAPI.runtime }), address: temporalAddress, namespace: options.temporal?.namespace ?? 'workchoir' });
+        let workerStopped = false, flushing = false;
+        const markWorkerStopped = error => {
+          if (closing) return;
+          workerStopped = true;
+          report(recordDiagnostic(platformStore, 'temporal.worker', error));
+        };
+        temporal.start().then(markWorkerStopped, markWorkerStopped);
+        const flush = async () => {
+          if (flushing || closing) return;
+          flushing = true;
+          try {
+            await temporal.engine.flush();
+            if (workerStopped || closing) return;
+            delete workflowEngine.code;
+            delete workflowEngine.correlationId;
+            workflowEngine.state = 'ready';
+            workflowEngine.reason = 'Durable coordinator connected; schedules and waits are persisted by Temporal.';
+          } catch (error) {
+            if (closing) return;
+            const diagnostic = error instanceof DispatchFailure ? error.diagnostic : recordDiagnostic(platformStore, 'temporal.flush', error);
+            if (!workerStopped) report(diagnostic);
+          } finally { flushing = false; }
+        };
+        await flush(); relayTimer = setInterval(flush, 1000); relayTimer.unref();
+      } catch (error) { report(recordDiagnostic(platformStore, 'temporal.startup', error)); }
+    }
+    executor = new Executor({ store, dataDir, projectFor, capacity });
+    editorial = new EditorialService({ journal: platformStore, cases: store, workflows: domainAPI.workflows,
+      domains, executor, planning, readArticle: options.readArticle });
+    releases = new ReleaseManager({ store, dataDir, projectFor, git: options.releaseAdapters?.git, github: options.releaseAdapters?.github,
+      verifyEvidence: async record => {
+        await executor.verifyAttachments(record);
+        const evidence = await inspectEvidence(record.checkoutPath, record.baseCommit, [], '', record.reviewGitPath, undefined, record.contextBundle?.digest);
+        if (evidence.digest !== record.evidence.digest || evidence.checks.some(check => check.independent && check.status === 'fail')) throw new AppError(409, 'evidence_changed', 'The approved files changed. Prepare and review a new result before release.');
+      } });
+    await releases.recover();
+    let activePort;
+    function verifyRequest(request, authenticated) {
+      const allowedHosts = [`127.0.0.1:${activePort}`, `localhost:${activePort}`];
+      if (!allowedHosts.includes(request.headers.host)) throw new AppError(403, 'host_denied', 'Use the local server address.');
+      const origin = request.headers.origin;
+      if (origin && !allowedHosts.some(host => origin === `http://${host}`)) throw new AppError(403, 'origin_denied', 'Cross-origin requests are not allowed.');
+      if (request.headers['sec-fetch-site'] === 'cross-site') throw new AppError(403, 'origin_denied', 'Cross-site requests are not allowed.');
+      if (authenticated) {
+        const supplied = request.headers.authorization?.replace(/^Bearer /, '') ?? '';
+        const suppliedBytes = Buffer.from(supplied);
+        const expectedBytes = Buffer.from(sessionToken);
+        if (suppliedBytes.length !== expectedBytes.length || !timingSafeEqual(suppliedBytes, expectedBytes)) throw new AppError(401, 'unauthorized', 'Reload the local application to establish a session.');
+      }
+    }
+    server = http.createServer(async (request, response) => {
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+      try {
+        verifyRequest(request, false);
+        const url = new URL(request.url, `http://${request.headers.host}`); const pathname = url.pathname;
+        if (request.method === 'GET' && assets.has(pathname)) {
+          const { path, type } = assets.get(pathname);
+          const content = await readFile(path);
+          response.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+          response.end(content);
+          return;
+        }
+        if (request.method === 'GET' && pathname === '/api/session') { json(response, 200, { token: sessionToken }); return; }
+        if (!pathname.startsWith('/api/')) throw new AppError(404, 'not_found', 'Route not found.');
+        verifyRequest(request, true);
+        const workspace = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/(planning|guide|tickets|documentation)(?:\/([a-z-]+))?$/);
+        if (workspace) {
+          const [, domainId, area, action] = workspace;
+          domains.get(domainId);
+          const service = { planning, guide, tickets, documentation }[area];
+          if (!action && request.method === 'GET') {
+            json(response, 200, await service.snapshot(domainId)); return;
+          }
+          if (action && request.method === 'POST') {
+            const key = request.headers['idempotency-key'];
+            if (!key || !/^[\w.:-]{8,120}$/.test(key)) throw new AppError(400, 'invalid_idempotency_key', 'Provide a unique command key.');
+            const input = await body(request, area === 'guide' && ['add', 'replace'].includes(action) ? intakeBodyLimit : 160_000);
+            if (input.domainId !== undefined && input.domainId !== domainId) throw new AppError(400, 'domain_conflict', 'Choose one Domain for this action.');
+            if (area === 'documentation' && action === 'generate') await discover(domainId);
+            const result = await service.execute(domainId, action, input, key);
+            json(response, 200, result); return;
+          }
+          throw new AppError(404, 'not_found', 'Route not found.');
+        }
+        if (request.method === 'GET' && pathname === '/api/trace') {
+          if (url.searchParams.size !== 1) throw new AppError(400, 'trace_query', 'Supply one run, case or PR identifier.');
+          json(response, 200, readTrace(Object.fromEntries(url.searchParams), dataDir)); return;
+        }
+        if (request.method === 'GET' && pathname === '/api/diagnostics') {
+          json(response, 200, { workflowEngine, diagnostics: listDiagnostics(platformStore) }); return;
+        }
+        const artifactMatch = pathname.match(/^\/api\/workflow-artifacts\/([^/]+)$/);
+        if (request.method === 'GET' && artifactMatch) {
+          const artifact = platformStore.get('workflowArtifacts', decodeURIComponent(artifactMatch[1]));
+          domains.get(artifact.domainId);
+          const bytes = await readFile(artifact.path);
+          if (bytes.length !== artifact.size || digest(bytes) !== artifact.sha256) throw new AppError(409, 'artifact_changed', 'The artifact no longer matches the recorded handoff.');
+          const name = encodeURIComponent(artifact.name.split('/').at(-1)).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+          response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bytes.length, 'Content-Disposition': `attachment; filename="workflow-artifact"; filename*=UTF-8''${name}`, 'Cache-Control': 'no-store' }); response.end(bytes); return;
+        }
+        if (request.method === 'GET' && pathname === '/api/domains') { json(response, 200, { domains: domains.list().map(safeDomain) }); return; }
+        if (request.method === 'POST' && pathname === '/api/domains') {
+          const input = await body(request);
+          const receipt = platformStore.command(`domain:${request.headers['idempotency-key'] ?? ''}`, input, () => domains.create(input));
+          json(response, receipt.duplicate ? 200 : 201, { domain: safeDomain(domains.get(receipt.result.id)), duplicate: receipt.duplicate }); return;
+        }
+        const squadMatch = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/squads$/);
+        if (request.method === 'POST' && squadMatch) {
+          const input = await body(request);
+          const receipt = platformStore.command(`squad:${request.headers['idempotency-key'] ?? ''}`, { ...input, domainId: squadMatch[1] }, () => domains.addSquad(squadMatch[1], input));
+          json(response, receipt.duplicate ? 200 : 201, { squad: receipt.result, duplicate: receipt.duplicate }); return;
+        }
+        const article = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/article$/);
+        if (request.method === 'POST' && article) {
+          if (!capabilities.codexAvailable) throw new AppError(422, 'executor_unavailable', 'The Developer requires a configured coding CLI.');
+          const result = await editorial.assign(decodeURIComponent(article[1]), await body(request));
+          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store), duplicate: result.duplicate }); return;
+        }
+        const publication = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/publication$/);
+        if (request.method === 'POST' && publication) {
+          await body(request);
+          json(response, 200, { publication: await editorial.check(publication[1]) }); return;
+        }
+        if (await domainAPI.handle(request, pathname, { body, json, response })) return;
+        if (request.method === 'GET' && pathname === '/api/bootstrap') { json(response, 200, { ...domainAPI.snapshot(), workflowEngine, projects: domains.list().map(safeDomain), domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples, cases: store.list().map(item => safeCase(item, store)), mode: demo ? 'demo' : 'private', capabilities, limitations, contextLimits }); return; }
+        if (request.method === 'GET' && pathname === '/api/cases') { json(response, 200, { cases: store.list().map(item => safeCase(item, store)) }); return; }
+        const issueMatch = pathname.match(/^\/api\/(?:projects|domains)\/([a-z0-9-]+)\/issues$/);
+        if (request.method === 'GET' && issueMatch) {
+          const project = domains.repository(issueMatch[1], url.searchParams.get('repositoryBindingId') || undefined, { legacy: pathname.startsWith('/api/projects/') });
+          if (Date.now() - (rateLimit.get(project.id) ?? 0) < 2000) throw new AppError(429, 'rate_limited', 'Wait a moment before refreshing issues.');
+          rateLimit.set(project.id, Date.now());
+          const issues = await githubIssues(project); issueCache.set(`${project.id}:${project.repositoryBindingId}`, issues);
+          json(response, 200, { issues, limit: 50, truncated: issues.length === 50 }); return;
+        }
+        if (request.method === 'POST' && pathname === '/api/cases') {
+          const input = await body(request, intakeBodyLimit);
+          if (input.domainId && input.projectId && input.domainId !== input.projectId) throw new AppError(400, 'domain_conflict', 'Choose one Domain for this work.');
+          const project = domains.repository(input.domainId ?? input.projectId, input.repositoryBindingId, { legacy: !input.domainId });
+          if (!project.enabled) throw new AppError(422, 'project_disabled', project.disabledReason || 'This project is disabled in local configuration.');
+          if (!workflows.some(workflow => workflow.id === input.workflowId)) throw new AppError(400, 'workflow_invalid', 'Choose an installed project workflow.');
+          if (project.mode !== 'demo' && input.workflowId !== 'development') throw new AppError(422, 'role_runtime_required', 'Create a Domain Agent and workflow for this role. The legacy coding executor cannot enforce its filesystem and capability boundaries.');
+          if (project.executor === 'codex' && !capabilities.codexAvailable) throw new AppError(422, 'executor_unavailable', 'Codex is not installed or reachable from this server.');
+          let issue = null;
+          if (input.issue) {
+            const cached = issueCache.get(`${project.id}:${project.repositoryBindingId}`) ?? (project.mode === 'demo' ? demoIssues(project) : []);
+            issue = cached.find(item => item.number === input.issue.number);
+            if (!issue) throw new AppError(409, 'issue_not_loaded', 'Load the project issue list before starting work from an issue.');
+          }
+          const attachments = normalizeAttachments(input.attachments);
+          const admitted = { projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
+          const result = store.create(admitted, request.headers['idempotency-key'], () => {
+            if (store.list().filter(record => ['queued', 'preparing', 'running', 'validating'].includes(record.status)).length >= 10) throw new AppError(429, 'queue_full', 'The local queue is full. Finish or cancel existing work.');
+            store.saveContextFiles(attachments.files);
+          });
+          if (!result.duplicate) executor.enqueue(result.record.id);
+          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store), duplicate: result.duplicate }); return;
+        }
+        const contextMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/context\/(\d{1,3})$/);
+        if (request.method === 'GET' && contextMatch) {
+          const record = store.get(contextMatch[1]);
+          if (!record.contextBundle) throw new AppError(404, 'attachment_not_found', 'This work has no attached context.');
+          const { file, content } = readAttachment(store, record.contextBundle, Number(contextMatch[2]));
+          const name = file.path.split('/').at(-1);
+          const encoded = encodeURIComponent(name).replace(/['()*]/g, character => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+          response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': content.length, 'Content-Disposition': `attachment; filename="context-file"; filename*=UTF-8''${encoded}`, 'Cache-Control': 'no-store' });
+          response.end(content); return;
+        }
+        const releaseMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/release(?:\/(observe|pause|resume|inspect|sync))?$/);
+        if (request.method === 'POST' && releaseMatch) {
+          const [, id, action] = releaseMatch; const input = await body(request);
+          if (!Number.isInteger(input.expectedRevision)) throw new AppError(400, 'revision_required', 'The current revision is required.');
+          if (action === 'inspect' || action === 'sync') {
+            const record = store.get(id);
+            if (record.revision !== input.expectedRevision || record.release?.state !== 'merged') {
+              throw new AppError(409, 'merge_required', 'Refresh the case and confirm the pull request has merged.');
+            }
+            const options = { record, project: releases.authority(record), store, input, git: releases.git };
+            if (action === 'inspect') json(response, 200, { inspection: await inspectReconciliation(options) });
+            else json(response, 200, { case: safeCase(await synchronizeRepository(options), store) });
+            return;
+          }
+          const record = !action ? await releases.start(id, input) : action === 'observe' ? await releases.observe(id, input.expectedRevision) : action === 'pause' ? releases.pause(id, input.expectedRevision) : releases.resume(id, input.expectedRevision);
+          json(response, !action ? 202 : 200, { case: safeCase(record, store) }); return;
+        }
+        const match = pathname.match(/^\/api\/cases\/([a-f0-9-]+)(?:\/(review|cancel|patch|apply))?$/);
+        if (match) {
+          const [, id, action] = match;
+          if (request.method === 'GET' && !action) { json(response, 200, safeCase(store.get(id), store)); return; }
+          if (request.method === 'GET' && action === 'patch') {
+            const record = store.get(id);
+            if (!record.evidence) throw new AppError(409, 'no_evidence', 'No review snapshot is available.');
+            response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${id}.patch"`, 'Cache-Control': 'no-store' }); response.end(record.evidence.diff); return;
+          }
+          if (request.method === 'POST' && ['review', 'cancel', 'apply'].includes(action)) {
+            const input = await body(request);
+            if (!Number.isInteger(input.expectedRevision)) throw new AppError(400, 'revision_required', 'The current revision is required.');
+            const record = action === 'review' ? await executor.review(id, input) : action === 'apply' ? await executor.apply(id, input) : executor.cancel(id, input.expectedRevision);
+            json(response, 200, { case: safeCase(record, store) }); return;
+          }
+        }
+        throw new AppError(404, 'not_found', 'Route not found.');
+      } catch (error) {
+        if (error.code === 'body_too_large' && !response.headersSent) {
+          response.setHeader('Connection', 'close');
+          request.resume();
+          // Closing while a finite client is writing can turn the 413 into
+          // EPIPE. Discard its tail without buffering or waiting indefinitely.
+          if (request.headers['content-length'] && !request.complete) {
+            try { await finished(request, { cleanup: true, signal: AbortSignal.timeout(2000) }); }
+            catch { /* Deadline or client disconnect. Finish the refusal now. */ }
+          }
+        }
+        if (!response.headersSent) json(response, error.status ?? 500, { error: { code: error.code ?? 'internal_error', message: error.status ? error.message : 'The local server could not complete this request.' } });
+        else response.end();
+      }
+    });
+    await new Promise((resolveListen, reject) => { server.once('error', reject); server.listen(options.port ?? 0, '127.0.0.1', resolveListen); });
+    activePort = server.address().port;
+    releases.startLoop();
+    editorial.start();
+    await discoverAll();
+    maintain();
+    guideTimer = setInterval(() => {
+      if (closing || checkingGuide) return;
+      checkingGuide = discoverAll().then(() => guide.tick()).then(maintain).catch(() => {
+        console.error('Guide refresh interrupted. Inspect source status and retry the refresh.');
+      }).finally(() => { checkingGuide = null; });
+    }, 30_000);
+    guideTimer.unref();
+    return { server, store, platformStore, domains, domainAPI, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
+      if (closing) return; closing = true;
+      clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([temporal?.close(), editorial.close(), checkingGuide, writing]);
+      await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose)); store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});
+    } };
+  } catch (error) { clearInterval(relayTimer); await temporal?.close(); await executor?.stop(); await releases?.stop(); server?.close(); store?.close(); platformStore?.close(); await unlink(lockPath).catch(() => {}); throw error; }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const app = await createWorkChoir({
+      port: Number(process.env.WORKCHOIR_PORT ?? 4319),
+      dataDir: process.env.WORKCHOIR_DATA_DIR,
+      configPath: process.env.WORKCHOIR_CONFIG,
+      temporal: { address: process.env.WORKCHOIR_TEMPORAL_ADDRESS, namespace: process.env.WORKCHOIR_TEMPORAL_NAMESPACE }
+    });
+    console.log(`WorkChoir API listening on ${app.url}/api/ (loopback only).`);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { app.close().then(() => process.exit(0)); });
+  } catch (error) { console.error(error.message); process.exitCode = 1; }
+}

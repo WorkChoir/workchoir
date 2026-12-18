@@ -1,0 +1,14 @@
+# Navigation
+
+- **Platform** starts in `server.mjs` and `docs/platform.md`. Commands and checks live in `package.json` and `CONTRIBUTING.md`.
+- **Home Lab** starts in `examples/home-lab/README.md`. Its launcher, fixtures and web UI live under `examples/home-lab/`.
+- **Agent provisioning and isolation** are documented in `agent-runtime.md`.
+- **Scheduling and restart recovery** use the Temporal guide in `deployment/README.md`.
+- **Workflow contracts and handoffs** are defined in `lib/domain-workflows.mjs`. For dispatch and artifact collection, see `lib/workflow-engine.mjs`.
+- **Editorial handoffs** from a proposal to a Developer Case, publication checks and social drafts live in `lib/editorial.mjs`.
+- **GitHub releases and PR monitoring** start in `lib/release.mjs`. See `lib/git-release.mjs` for Git operations, `lib/github-release.mjs` for GitHub calls and `lib/reconciliation.mjs` for local sync after merge.
+- **Work history** links runs, Cases and PRs in `lib/trace.mjs`.
+- **Code review** uses `CODING_STANDARDS.md`.
+- **Source exports** follow `release.md` and the allowlist in `release-manifest.json`.
+- **Product capabilities** and simulation limits are in `domain-examples/README.md`.
+- **Large source lookups** use the bounded context commands in `examples/home-lab/README.md` before loading whole documents or repository trees.

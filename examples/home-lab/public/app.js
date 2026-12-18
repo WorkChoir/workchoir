@@ -1,0 +1,1364 @@
+import { domainTabs, workspacePage } from './workspace.js';
+
+const $ = (selector, root = document) => root.querySelector(selector);
+const state = {
+  token: null, projects: [], domains: [], squads: [], agents: [], roleTemplates: [], domainWorkflows: [], workflowRuns: [], recommendations: [], runtimeProfiles: [], workflows: [], productExamples: [], cases: [],
+  capabilities: {}, limitations: [], mode: 'demo', loaded: false, polling: false,
+  detail: null, detailRequest: 0, reviewNotes: new Map(), applyErrors: new Map(), applyUnknown: new Set(), releaseErrors: new Map(), releaseUnknown: new Set(), releaseMode: new Map(), pending: new Set(), workFilter: { project: '', status: 'all' },
+};
+const ACTIVE = new Set(['queued', 'preparing', 'running', 'validating']);
+const RELEASE_ACTIVE = new Set(['preparing', 'publishing', 'waiting_ci', 'waiting_review', 'ready', 'blocked', 'merging']);
+const RELEASE_STATUS = { preparing: 'Preparing commit', publishing: 'Opening pull request', waiting_ci: 'Waiting for CI', waiting_review: 'Waiting for GitHub review', ready: 'Ready to merge', blocked: 'Release blocked', merging: 'Merging pull request', merged: 'Merged', closed: 'Pull request closed', paused: 'Observation paused', reconciliation_required: 'Release needs inspection' };
+const CONTEXT_LIMITS = { maxFiles: 100, maxFileBytes: 10 * 1024 * 1024, maxTotalBytes: 25 * 1024 * 1024, excludedDirectories: ['.git', '.aws', '.ssh', '.codex', '.agents', 'node_modules'], excludedNames: ['.env'] };
+const STATUS = {
+  queued: 'Queued', preparing: 'Preparing', running: 'In progress', validating: 'Validating',
+  review_ready: 'Ready for review', accepted: 'Accepted', rework: 'Rework requested',
+  failed: 'Failed', interrupted: 'Interrupted', canceled: 'Canceled',
+  waiting_review: 'Owner review', blocked: 'Blocked', rejected: 'Rejected', reconciliation_required: 'Needs inspection', no_change: 'No useful change', expired: 'Expired',
+};
+const paths = {
+  grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+  work: 'M8 5V3h8v2 M3 6h18v14H3z M3 11c5 3 13 3 18 0 M10 12h4',
+  inbox: 'M4 4h16l2 13v3H2v-3L4 4z M3 14h5l2 3h4l2-3h5',
+  layers: 'm12 3 10 5-10 5L2 8l10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+  plus: 'M12 5v14 M5 12h14', arrow: 'M5 12h14 M13 6l6 6-6 6',
+  chevron: 'm9 5 7 7-7 7', close: 'm6 6 12 12 M18 6 6 18',
+  check: 'm5 12 4 4L19 6', clock: 'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  code: 'm8 6-6 6 6 6 M16 6l6 6-6 6 M14 3l-4 18',
+  design: 'm16 3 5 5-12 12-6 1 1-6L16 3z M13 6l5 5',
+  spark: 'm12 2 3 7 7 3-7 3-3 7-3-7-7-3 7-3 3-7z',
+  pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  people: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75 M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  shield: 'm12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6l9-4z M8 12l3 3 5-6',
+  github: 'M9 19c-4 1-4-2-6-2 M15 22v-4c0-1 .1-1.6-.5-2 4.5-.5 7.5-2.2 7.5-7a5.5 5.5 0 0 0-1.5-3.8A5 5 0 0 0 20 1s-1.5-.5-5 2a13 13 0 0 0-6 0C5.5.5 4 1 4 1a5 5 0 0 0-.5 4.2A5.5 5.5 0 0 0 2 9c0 4.8 3 6.5 7.5 7-.6.4-.5 1-.5 2v4',
+  external: 'M14 3h7v7 M21 3 10 14 M10 3H3v18h18v-7',
+  file: 'M14 2H4v20h16V8l-6-6z M14 2v6h6 M8 13h8 M8 17h5',
+  refresh: 'M20 7V2l-3 3A9 9 0 0 0 3 10 M4 17v5l3-3a9 9 0 0 0 14-5 M20 2h-5 M4 22h5',
+  download: 'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',
+  alert: 'm12 3 10 18H2L12 3z M12 9v5 M12 17v1',
+  lock: 'M6 10V7a6 6 0 0 1 12 0v3 M4 10h16v12H4z M12 14v4',
+  menu: 'M3 6h18 M3 12h18 M3 18h18',
+};
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = value;
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2).toLowerCase(), value);
+    else if (key === 'disabled' || key === 'checked' || key === 'selected') node[key] = value;
+    else node.setAttribute(key, value === true ? '' : String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+function icon(name, size = 20) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [key, val] of Object.entries({ viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', 'stroke-width': '1.65', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(key, val);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', paths[name] || paths.layers); svg.append(path); return svg;
+}
+const button = (label, action, style = 'secondary', symbol) => el('button', { type: 'button', class: `button ${style}`, onclick: action }, symbol && icon(symbol, 17), label);
+const projectFor = (id) => state.projects.find((p) => p.id === id);
+const workflowFor = (id) => state.workflows.find((w) => w.id === id);
+const caseList = (id) => state.cases.filter((c) => !id || (c.domainId || c.projectId) === id).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+const workInProgress = (c) => ACTIVE.has(c.status) || RELEASE_ACTIVE.has(c.release?.state);
+const activeCases = () => state.cases.filter(workInProgress);
+const reviewCases = () => state.cases.filter((c) => c.status === 'review_ready');
+const formatBytes = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+const relativeTime = (date) => {
+  const seconds = Math.max(0, (Date.now() - new Date(date).getTime()) / 1000);
+  if (!Number.isFinite(seconds)) return 'Just now';
+  if (seconds < 60) return 'Just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
+function route() {
+  const [view = 'portfolio', id] = location.hash.slice(1).split('/');
+  let decodedId = null;
+  try { decodedId = id ? decodeURIComponent(id) : null; } catch { /* Invalid links fall back to the missing-record state. */ }
+  return { view: view === 'project' ? 'domain' : view || 'portfolio', id: decodedId };
+}
+function navigate(view, id) { location.hash = `${view}${id ? `/${encodeURIComponent(id)}` : ''}`; }
+function tag(text, kind = '') { return el('span', { class: `tag ${kind}` }, text); }
+function statusBadge(status) { return el('span', { class: `status status-${status}` }, el('span', { class: 'status-dot' }), STATUS[status] || status); }
+function workStatus(c) { return c.release ? el('span', { class: `status release-status release-${c.release.state}` }, el('span', { class: 'status-dot' }), RELEASE_STATUS[c.release.state] || c.release.state) : statusBadge(c.status); }
+function executorBadge(project, large = false) {
+  if (!project?.executor || !hasPreparationRepository(project)) return el('span', { class: 'executor-label' }, 'Domain workspace');
+  return el('span', { class: `executor-label ${large ? 'large' : ''}` }, el('span', { class: `connection-dot ${project?.executor === 'demo' ? 'demo' : ''}` }), project?.executor === 'demo' ? 'Deterministic demo' : 'Live Codex');
+}
+function projectMark(project, small = false) {
+  const node = el('span', { class: `project-mark ${small ? 'small' : ''}`, 'aria-hidden': 'true' }, (project?.name || '?').split(/\s+/).slice(0, 2).map((s) => s[0]).join(''));
+  if (/^#[0-9a-f]{6}$/i.test(project?.color || '')) node.style.backgroundColor = project.color;
+  return node;
+}
+function toast(message, error = false) {
+  const node = $('#toast'); node.textContent = message; node.className = `toast ${error ? 'error' : ''}`; node.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, error ? 8000 : 4500);
+}
+async function api(path, options = {}) {
+  const headers = { Authorization: `Bearer ${state.token}`, ...options.headers };
+  if (options.body) { headers['Content-Type'] = 'application/json'; headers['Idempotency-Key'] ||= crypto.randomUUID(); }
+  const response = await fetch(path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    const error = new Error(data.error?.message || `Request failed (${response.status}).`);
+    error.code = data.error?.code; error.status = response.status; throw error;
+  }
+  return options.blob ? response.blob() : options.text ? response.text() : response.json();
+}
+function uploadCase(body, key, onProgress) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', '/api/cases');
+    request.setRequestHeader('Authorization', `Bearer ${state.token}`);
+    request.setRequestHeader('Content-Type', 'application/json');
+    request.setRequestHeader('Idempotency-Key', key);
+    request.responseType = 'json';
+    request.upload.addEventListener('progress', (event) => onProgress(event.lengthComputable ? Math.round(event.loaded / event.total * 100) : null));
+    request.upload.addEventListener('load', () => onProgress(100));
+    request.addEventListener('load', () => {
+      if (request.status >= 200 && request.status < 300 && request.response) resolve(request.response);
+      else {
+        const error = new Error(request.response?.error?.message || `Request failed (${request.status}).`);
+        error.code = request.response?.error?.code; error.status = request.status; reject(error);
+      }
+    });
+    request.addEventListener('error', () => reject(new Error('The upload connection was interrupted. Retry with the same files to safely reopen any work already created.')));
+    request.addEventListener('abort', () => reject(new Error('The upload was interrupted. Your selected files are still available to retry.')));
+    request.send(body);
+  });
+}
+function fileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(String(reader.result).slice(String(reader.result).indexOf(',') + 1)));
+    reader.addEventListener('error', () => reject(new Error(`Could not read ${file.name}. Select the file again and retry.`)));
+    reader.addEventListener('abort', () => reject(new Error(`Reading ${file.name} was interrupted. Retry the upload.`)));
+    reader.readAsDataURL(file);
+  });
+}
+function empty(title, detail, action) {
+  return el('div', { class: 'empty-state' }, el('span', { class: 'empty-icon' }, icon('layers', 26)), el('h3', {}, title), el('p', {}, detail), action);
+}
+function errorPanel(error, retry) {
+  return el('div', { class: 'error-panel', role: 'alert' }, icon('alert', 22), el('div', {}, el('h3', {}, 'Something needs attention'), el('p', {}, error.message || String(error)), retry && button('Try again', retry, 'secondary', 'refresh')));
+}
+function heading(kicker, title, description, actions) {
+  return el('div', { class: 'page-heading' }, el('div', {}, el('div', { class: 'eyebrow' }, kicker), el('h1', {}, title), description && el('p', { class: 'page-description' }, description)), actions && el('div', { class: 'heading-actions' }, actions));
+}
+function sectionTitle(title, detail, action) {
+  return el('div', { class: 'section-heading' }, el('div', {}, el('h2', {}, title), detail && el('p', {}, detail)), action);
+}
+function setupField(label, control, hint) {
+  if (!control.id) control.id = `field-${crypto.randomUUID()}`;
+  return el('div', { class: 'form-field' }, el('label', { for: control.id }, label), control, hint && el('p', { class: 'field-hint' }, hint));
+}
+const lines = (value) => String(value || '').split('\n').map((item) => item.trim()).filter(Boolean);
+const labelFor = (value) => String(value || 'Unknown').replaceAll('_', ' ').replaceAll('-', ' ');
+const agentFor = (id) => state.agents.find((item) => item.id === id);
+const templateFor = (id) => state.roleTemplates.find((item) => item.id === id);
+const domainAgents = (id) => state.agents.filter((item) => !id || item.domainId === id);
+const domainFlows = (id) => state.domainWorkflows.filter((item) => !id || (item.domainId || item.draft?.domainId) === id);
+const domainRuns = (id) => state.workflowRuns.filter((item) => !id || item.domainId === id).sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
+const workflowReviewRuns = () => state.workflowRuns.filter((item) => item.status === 'waiting_review');
+const workflowActiveRuns = () => state.workflowRuns.filter((item) => ['queued', 'running'].includes(item.status));
+const repositoryBindings = (domain) => (domain?.resources || []).filter((item) => item.kind === 'repository' && item.enabled !== false);
+function hasPreparationRepository(domain) { return domain?.executor === 'demo' || Boolean(domain?.repositoryPath || domain?.githubRepository || repositoryBindings(domain).length); }
+function runtimeName(value) { return ({ 'local-session': 'Local · fresh session', local: 'Local · fresh session', 'docker-microvm': 'Docker microVM', docker: 'Docker microVM', cloud: 'Cloud', 'docker-cloud': 'Cloud' })[value] || labelFor(value); }
+function readableList(value) { return Array.isArray(value) ? value.map((item) => typeof item === 'string' ? item : item.message || item.reason || item.name || item.id || '').filter(Boolean) : typeof value === 'string' ? [value] : []; }
+function dataNotice(message) { return el('div', { class: 'inline-note' }, icon('shield', 18), el('p', {}, message)); }
+async function reloadWorkspace() {
+  const data = await api('/api/bootstrap');
+  const projects = data.domains || data.projects || [];
+  Object.assign(state, data, { domains: projects, projects, loaded: true });
+}
+async function workspaceAction(path, body, success, commandKey) {
+  const result = await api(path, { method: 'POST', body: JSON.stringify(body), ...(commandKey ? { headers: { 'Idempotency-Key': commandKey } } : {}) });
+  await reloadWorkspace(); render(); if (success) toast(success); return result;
+}
+function setupShell(title, description) {
+  const dialog = $('#setup-dialog');
+  dialog.returnValue = '';
+  dialog.removeAttribute('aria-busy');
+  const close = button('', () => { if (dialog.getAttribute('aria-busy') !== 'true') dialog.close(); }, 'icon-button', 'close'); close.setAttribute('aria-label', 'Close setup');
+  const content = el('div', { class: 'setup-content' });
+  dialog.replaceChildren(el('div', { class: 'setup-shell' }, el('div', { class: 'dialog-top' }, el('div', {}, el('div', { class: 'eyebrow' }, 'DOMAIN WORKSPACE'), el('h2', { id: 'setup-title' }, title)), close), el('p', { class: 'dialog-description' }, description), content));
+  if (!dialog.open) dialog.showModal(); return { dialog, content };
+}
+function setupError(container, error) { container.replaceChildren(errorPanel(error)); container.scrollIntoView({ block: 'nearest' }); }
+function simpleSetup(title, description, fields, submitLabel, action) {
+  const { dialog, content } = setupShell(title, description); const errors = el('div');
+  const submit = el('button', { type: 'submit', class: 'button primary' }, submitLabel);
+  const form = el('form', { onsubmit: async (event) => {
+    event.preventDefault(); if (!form.reportValidity()) return; submit.disabled = true; errors.replaceChildren();
+    try { await action(); dialog.close(); await reloadWorkspace(); render(); } catch (error) { setupError(errors, error); } finally { submit.disabled = false; }
+  } }, fields, errors, el('div', { class: 'setup-actions' }, button('Cancel', () => dialog.close()), submit));
+  content.append(form);
+}
+function openDomainSetup() {
+  const name = el('input', { required: true, maxlength: 100, placeholder: 'A product or body of work' });
+  const objective = el('textarea', { required: true, rows: 3, maxlength: 4000, placeholder: 'What should this Domain achieve?' });
+  const description = el('textarea', { rows: 2, maxlength: 4000, placeholder: 'Useful context for your team' });
+  simpleSetup('Create a Domain', 'Give related work a home. Repositories and private tool bindings can be configured separately.', [setupField('Name', name), setupField('Objective', objective), setupField('Description', description)], 'Create Domain', async () => {
+    const result = await api('/api/domains', { method: 'POST', body: JSON.stringify({ name: name.value.trim(), objective: objective.value.trim(), description: description.value.trim() }) });
+    navigate('domain', (result.domain || result).id); toast('Domain created.');
+  });
+}
+function openSquadSetup(domainId) {
+  const name = el('input', { required: true, maxlength: 100, placeholder: 'For example, Product team' });
+  simpleSetup('Create a Squad', 'A Squad brings together Agents working toward related objectives in this Domain.', [setupField('Squad name', name)], 'Create Squad', async () => {
+    await api(`/api/domains/${encodeURIComponent(domainId)}/squads`, { method: 'POST', body: JSON.stringify({ name: name.value.trim() }) }); toast('Squad created.');
+  });
+}
+function guidedSetup(title, steps, preview) {
+  const { dialog, content } = setupShell(title, 'Answer a few questions, then review the editable permissions and runtime plan.');
+  let step = 0, busy = false; const answers = new Map();
+  const conversation = el('ol', { class: 'setup-conversation', 'aria-label': 'Guided setup conversation' });
+  const editor = el('form', { class: 'setup-editor' }); const errors = el('div');
+  content.append(el('div', { class: 'setup-layout' }, conversation, editor));
+  function draw() {
+    conversation.replaceChildren(...steps.map((item, index) => el('li', { class: index === step ? 'current' : answers.has(index) ? 'answered' : '' }, el('span', { class: 'setup-question-number' }, index + 1), el('div', {}, el('strong', {}, item.prompt), answers.has(index) && el('p', {}, answers.get(index)), answers.has(index) && button('Edit answer', () => { step = index; draw(); }, 'quiet compact')))));
+    const review = step === steps.length;
+    const back = button('Back', () => { step = Math.max(0, step - 1); draw(); }); back.disabled = step === 0 || busy;
+    const next = el('button', { type: 'submit', class: 'button primary', disabled: busy }, busy ? 'Preparing preview…' : review ? 'Preview permissions and plan' : 'Continue', icon('arrow', 16));
+    editor.replaceChildren(el('div', { class: 'eyebrow' }, review ? 'EDITABLE REVIEW' : `QUESTION ${step + 1} OF ${steps.length}`), el('h3', {}, review ? 'Review the complete setup.' : steps[step].prompt), ...(review ? steps.flatMap((item) => [el('h4', {}, item.title || item.prompt), ...item.fields]) : steps[step].fields), errors, el('div', { class: 'setup-actions' }, back, next));
+    editor.onsubmit = async (event) => {
+      event.preventDefault(); if (busy || !editor.reportValidity()) return;
+      errors.replaceChildren();
+      if (!review) { answers.set(step, steps[step].summary()); step++; draw(); return; }
+      busy = true; dialog.setAttribute('aria-busy', 'true'); draw();
+      try { await preview({ dialog, content, back: () => { busy = false; content.replaceChildren(el('div', { class: 'setup-layout' }, conversation, editor)); draw(); } }); }
+      catch (error) { setupError(errors, error); busy = false; draw(); }
+      finally { dialog.setAttribute('aria-busy', 'false'); }
+    };
+  }
+  draw();
+}
+function renderReadiness(readiness) {
+  if (!readiness) return el('p', { class: 'field-hint' }, 'Readiness has not been reported.');
+  const dimensions = readiness.checks || readiness.dimensions || readiness;
+  const entries = Array.isArray(dimensions) ? dimensions.map((item) => [item.name || item.id || item.kind, item]) : Object.entries(dimensions).filter(([, value]) => value && typeof value === 'object');
+  if (!entries.length) return el('p', { class: 'field-hint' }, readiness.reason || readiness.message || labelFor(readiness.status || readiness.state));
+  return el('ul', { class: 'readiness-list' }, entries.map(([name, value]) => el('li', {}, el('strong', {}, labelFor(name)), tag(labelFor(value.status || value.state || (value.ready === true ? 'ready' : 'unknown')), value.ready === true || value.status === 'ready' ? 'green' : ''), el('p', {}, value.reason || value.message || value.detail || ''))));
+}
+function renderAgentCard(agent) {
+  const template = templateFor(agent.roleTemplateId); const squad = state.squads.find((item) => item.id === agent.squadId);
+  const status = agent.state || agent.status || 'draft';
+  return el('article', { class: 'agent-card panel' }, el('div', { class: 'agent-card-top' }, el('span', { class: 'role-icon' }, icon(template?.icon || 'people', 22)), tag(labelFor(status), status === 'active' ? 'green' : '')), el('h3', {}, agent.name), el('p', { class: 'agent-role' }, template?.name || agent.roleTemplateId || 'Role pending'), el('p', {}, agent.purpose || 'No purpose recorded.'), el('div', { class: 'agent-card-meta' }, el('span', {}, squad?.name || 'Squad pending'), el('span', {}, runtimeName(agent.runtime?.kind || agent.runtime?.profile || agent.runtime || 'unknown'))), el('div', { class: 'agent-card-actions' }, button('Inspect plan', () => inspectAgent(agent), 'secondary compact', 'shield'), status === 'active' && button('Suspend', async () => { try { await workspaceAction(`/api/agents/${encodeURIComponent(agent.id)}/suspend`, { expectedRevision: agent.revision }, 'Agent suspended.'); } catch (error) { toast(error.message, true); } }, 'quiet compact')));
+}
+function renderAgents(domainId) {
+  const agents = domainAgents(domainId);
+  return el('div', { class: 'page' }, heading('THE PEOPLE IN THE WORK', 'Domain Agents', 'Named participants, clear roles and visible readiness. Each Agent belongs to one Domain and one Squad.', button('Create Agent', () => openAgentSetup(domainId), 'primary', 'plus')), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Build your first Squad.', 'Create a Domain and Squad, then configure the work an Agent may perform.', button('Create Agent', () => openAgentSetup(domainId), 'secondary', 'plus'))), el('section', { class: 'domain-section' }, sectionTitle('Company role templates', 'Reusable role definitions. Each Agent still needs its own Domain grants.', button('Create role template', openRoleTemplateSetup, 'secondary compact', 'plus')), el('div', { class: 'agent-grid' }, state.roleTemplates.map((template) => el('article', { class: 'panel agent-card' }, el('h3', {}, template.name), el('p', {}, template.purpose || template.description), el('p', { class: 'field-hint' }, readableList(template.allowedOutputs).map(labelFor).join(' · ')), tag(template.baseRoleTemplateId ? 'Company role' : 'Built-in role'))))));
+}
+function openRoleTemplateSetup() {
+  const bases = state.roleTemplates.filter((template) => !template.baseRoleTemplateId);
+  const name = el('input', { required: true, maxlength: 100, placeholder: 'For example, Technical researcher' });
+  const purpose = el('textarea', { required: true, rows: 4, maxlength: 4000, placeholder: 'Describe the role’s reusable purpose and success criteria.' });
+  const base = el('select', { required: true }, el('option', { value: '' }, 'Choose a base role'), bases.map((template) => el('option', { value: template.id }, template.name)));
+  const boundaries = el('textarea', { rows: 4, maxlength: 4000, placeholder: 'One additional restriction per line' });
+  const capabilities = new Map(), outputs = new Map(); const capabilityBox = el('div', { class: 'permission-choices' }), outputBox = el('div', { class: 'permission-choices' });
+  base.addEventListener('change', () => {
+    const template = templateFor(base.value); capabilities.clear(); outputs.clear();
+    const choices = (values, target) => values.map((value) => { const check = el('input', { type: 'checkbox', checked: true }); target.set(value, check); return el('label', { class: 'choice-line' }, check, el('span', {}, labelFor(value))); });
+    capabilityBox.replaceChildren(...choices(template?.capabilities || [], capabilities)); outputBox.replaceChildren(...choices(template?.allowedOutputs || [], outputs));
+    boundaries.value = readableList(template?.deniedCapabilities).join('\n');
+  });
+  let commandKey = crypto.randomUUID(), lastPayload;
+  guidedSetup('Create a company role', [
+    { prompt: 'What reusable role do you need?', fields: [setupField('Role name', name), setupField('Purpose and acceptance', purpose), setupField('Base role', base, 'The base role sets the maximum permissions. A company role can narrow them.')], summary: () => `${name.value} · ${base.selectedOptions[0]?.textContent}` },
+    { prompt: 'Which capabilities and outputs should it retain?', fields: [el('div', { class: 'form-field' }, el('label', {}, 'Allowed capabilities'), capabilityBox), el('div', { class: 'form-field' }, el('label', {}, 'Allowed artifact kinds'), outputBox), setupField('Additional boundaries', boundaries)], summary: () => `${[...capabilities.values()].filter((item) => item.checked).length} capabilities and ${[...outputs.values()].filter((item) => item.checked).length} artifact kinds.` },
+  ], async ({ content, dialog, back }) => {
+    const selected = (values) => [...values].filter(([, check]) => check.checked).map(([id]) => id);
+    const draft = { name: name.value.trim(), purpose: purpose.value.trim(), baseRoleTemplateId: base.value, capabilities: selected(capabilities), allowedOutputs: selected(outputs), boundaries: boundaries.value.trim() };
+    const payload = JSON.stringify(draft); if (payload !== lastPayload) { commandKey = crypto.randomUUID(); lastPayload = payload; }
+    const errors = el('div'); const save = button('Save company role template', async () => {
+      save.disabled = true; dialog.setAttribute('aria-busy', 'true');
+      try { await api('/api/role-templates', { method: 'POST', body: payload, headers: { 'Idempotency-Key': commandKey } }); await reloadWorkspace(); dialog.close(); render(); toast('Company role template saved.'); }
+      catch (error) { setupError(errors, error); save.disabled = false; }
+      finally { dialog.setAttribute('aria-busy', 'false'); }
+    }, 'primary', 'check');
+    content.replaceChildren(el('div', { class: 'plan-preview' }, sectionTitle('Review the company role', draft.name), el('p', { class: 'setup-purpose' }, draft.purpose), el('div', { class: 'permission-columns' }, el('div', {}, el('h3', {}, 'Requested capabilities'), el('ul', { class: 'compact-list' }, draft.capabilities.map((item) => el('li', {}, labelFor(item))))), el('div', {}, el('h3', {}, 'Artifact kinds'), el('ul', { class: 'compact-list' }, draft.allowedOutputs.map((item) => el('li', {}, labelFor(item)))))), el('h3', {}, 'Additional boundaries'), el('ul', { class: 'compact-list' }, lines(draft.boundaries).map((item) => el('li', {}, item))), dataNotice('Saving creates a reusable company definition after server validation. It does not activate an Agent or grant access to any Domain.'), errors, el('div', { class: 'setup-actions' }, button('Edit role', back), save)));
+  });
+}
+let runtimeRequest;
+async function loadRuntimeProfiles(force = false) {
+  if (runtimeRequest) return runtimeRequest;
+  if (state.runtimeProfilesLoaded && !force) return;
+  state.runtimeProfilesLoading = true;
+  runtimeRequest = api('/api/runtimes').then((result) => { state.runtimeProfiles = result.runtimeProfiles || []; state.runtimeProfilesLoaded = true; state.runtimeError = null; }).catch((error) => { state.runtimeError = error; }).finally(() => { state.runtimeProfilesLoading = false; runtimeRequest = null; });
+  return runtimeRequest;
+}
+function renderRuntimes() {
+  if (!state.runtimeProfilesLoaded && !state.runtimeProfilesLoading && !state.runtimeError) loadRuntimeProfiles().then(() => { if (route().view === 'runtimes') render(); });
+  const refresh = button(state.runtimeProfilesLoading ? 'Checking…' : 'Refresh readiness', async () => { refresh.disabled = true; await loadRuntimeProfiles(true); if (route().view === 'runtimes') render(); }, 'secondary', 'refresh'); refresh.disabled = state.runtimeProfilesLoading;
+  const cards = state.runtimeProfiles.map((profile) => {
+    const providers = profile.providers || [];
+    const ready = providers.some((provider) => provider.ready === true);
+    return el('article', { class: 'panel runtime-card' },
+      el('div', { class: 'agent-card-top' }, icon('layers', 23), tag(ready ? 'Provider ready' : 'Setup needed', ready ? 'green' : '')),
+      el('h2', {}, profile.name || runtimeName(profile.id || profile.kind)),
+      providers.map((provider) => el('details', { class: 'provider-readiness', open: true }, el('summary', {}, provider.provider === 'claude' ? 'Claude Code' : 'Codex', tag(labelFor(provider.status), provider.ready ? 'green' : '')), renderReadiness(provider))));
+  });
+  return el('div', { class: 'page' },
+    heading('WHERE WORK RUNS', 'Runtime readiness', 'Readiness comes from the configured host, credentials and enforced policy. A detected executable does not mean an Agent is ready.', refresh),
+    dataNotice('Cloud remains disabled until its compute budget is configured. A blocked profile never falls back to another runtime or billing mode.'),
+    state.runtimeError && errorPanel(state.runtimeError),
+    cards.length ? el('div', { class: 'runtime-grid' }, cards) : el('div', { class: 'panel' }, empty(state.runtimeProfilesLoading ? 'Checking runtime prerequisites…' : 'No runtime report yet', 'Host tooling, provider sign-in, enforced boundaries and budget are checked separately.')));
+}
+function openAgentSetup(domainId, existingAgent) {
+  if (!state.projects.length) { openDomainSetup(); return; }
+  const domain = el('select', { required: true, disabled: Boolean(existingAgent) }, state.projects.map((item) => el('option', { value: item.id, disabled: item.enabled === false }, item.name))); domain.value = existingAgent?.domainId || domainId || state.projects[0].id;
+  const squad = el('select', { required: true });
+  const updateSquads = () => { squad.replaceChildren(el('option', { value: '' }, 'Choose a Squad'), ...state.squads.filter((item) => item.domainId === domain.value).map((item) => el('option', { value: item.id }, item.name))); if (squad.options.length === 2) squad.selectedIndex = 1; };
+  domain.addEventListener('change', updateSquads); updateSquads();
+  const name = el('input', { required: true, maxlength: 100, placeholder: 'For example, Research companion' });
+  const purpose = el('textarea', { required: true, rows: 4, maxlength: 4000, placeholder: 'Describe a useful outcome and how you will judge it.' });
+  const role = el('select', { required: true }, el('option', { value: '' }, 'Choose a reusable role'), state.roleTemplates.map((item) => el('option', { value: item.id }, item.name || labelFor(item.id))));
+  const capabilityBox = el('div', { class: 'permission-choices' }); const capabilityChecks = new Map();
+  const boundaries = el('textarea', { rows: 4, maxlength: 4000, placeholder: 'One restriction per line, such as: Do not publish or send messages.' });
+  const outputs = el('textarea', { rows: 3, required: true, maxlength: 2000, placeholder: 'Describe the artifacts and acceptance criteria this Agent must produce.' });
+  const provider = el('select', {}, el('option', { value: 'codex' }, 'Codex'), el('option', { value: 'claude' }, 'Claude Code'));
+  const runtime = el('select', {}, el('option', { value: 'docker-microvm' }, 'Docker microVM · pilot profile'), el('option', { value: 'local' }, 'Local · fresh session'), el('option', { value: 'docker-cloud' }, 'Cloud · budget required'));
+  const runtimeHint = el('div');
+  const updateRuntime = () => {
+    const profile = state.runtimeProfiles.find((item) => (item.id || item.kind) === runtime.value);
+    runtimeHint.replaceChildren(profile ? renderReadiness(profile.providers?.find((item) => item.provider === provider.value)) : el('p', { class: 'field-hint' }, state.runtimeError?.message || 'Checking runtime prerequisites…'), provider.value === 'claude' && runtime.value === 'docker-cloud' ? dataNotice('Claude subscription authentication in Cloud is not verified. No API billing fallback is selected here.') : el('p', { class: 'field-hint' }, 'Use the provider’s supported sign-in flow. Credentials are not entered in this form.'));
+  };
+  runtime.addEventListener('change', updateRuntime); provider.addEventListener('change', updateRuntime); updateRuntime();
+  loadRuntimeProfiles().then(updateRuntime);
+  role.addEventListener('change', () => {
+    const template = templateFor(role.value); capabilityChecks.clear();
+    const caps = template?.capabilities || template?.allowedCapabilities || template?.defaultCapabilities || [];
+    capabilityBox.replaceChildren(...caps.map((cap) => {
+      const id = typeof cap === 'string' ? cap : cap.id || cap.capabilityId || cap.name;
+      const check = el('input', { type: 'checkbox', checked: true, value: id }); capabilityChecks.set(id, check);
+      return el('label', { class: 'choice-line' }, check, el('span', {}, typeof cap === 'string' ? labelFor(cap) : cap.name || id));
+    }));
+    if (!caps.length) capabilityBox.append(el('p', { class: 'field-hint' }, 'This role’s effective capabilities will be shown in the server-validated preview.'));
+    boundaries.value = readableList(template?.boundaries || template?.forbidden || template?.deniedCapabilities || template?.denies).join('\n');
+    outputs.value = readableList(template?.outputs || template?.allowedOutputs || template?.outputContract?.requiredFields || template?.deliverables).join('\n');
+  });
+  if (existingAgent) {
+    name.value = existingAgent.name; squad.value = existingAgent.squadId || ''; role.value = existingAgent.roleTemplateId;
+    role.dispatchEvent(new Event('change'));
+    const [savedPurpose, savedOutputs] = existingAgent.purpose.split('\n\nRequired output and acceptance:\n');
+    purpose.value = savedPurpose; outputs.value = savedOutputs || readableList(existingAgent.allowedOutputs).join('\n');
+    boundaries.value = Array.isArray(existingAgent.boundaries) ? existingAgent.boundaries.join('\n') : existingAgent.boundaries || '';
+    for (const [id, check] of capabilityChecks) check.checked = (existingAgent.capabilities || []).includes(id);
+    provider.value = existingAgent.provider; runtime.value = existingAgent.runtime; updateRuntime();
+  }
+  let savedAgent = existingAgent || null, savedPayload = '', draftKey = crypto.randomUUID(), draftRequestPayload = '';
+  guidedSetup(existingAgent ? 'Edit Agent draft' : 'Create an Agent', [
+    { prompt: 'What should this Agent help you achieve?', fields: [setupField('Agent name', name), setupField('Purpose and success', purpose)], summary: () => `${name.value}: ${purpose.value}` },
+    { prompt: 'Where does it belong, and which role fits?', fields: [setupField('Domain', domain), setupField('Squad', squad, 'Each Agent belongs to one Squad. Create a Squad from its Domain page first.'), setupField('Company role template', role)], summary: () => `${projectFor(domain.value)?.name} · ${squad.selectedOptions[0]?.textContent} · ${role.selectedOptions[0]?.textContent}` },
+    { prompt: 'What may it do, and what must it deliver?', fields: [el('div', { class: 'form-field' }, el('label', {}, 'Requested capabilities'), capabilityBox), setupField('Forbidden behavior', boundaries, 'These constraints supplement the role’s enforced boundaries; they cannot remove required restrictions.'), setupField('Required output and acceptance', outputs)], summary: () => `${[...capabilityChecks.values()].filter((item) => item.checked).length} capabilities requested. ${outputs.value}` },
+    { prompt: 'Which provider and runtime should it use?', fields: [setupField('Provider', provider), setupField('Runtime', runtime), runtimeHint, dataNotice('Initial limits: one active Agent globally, twenty minutes per step and two rework cycles.')], summary: () => `${provider.selectedOptions[0].textContent} · ${runtimeName(runtime.value)}` },
+  ], async ({ content, dialog, back }) => {
+    const draft = { domainId: domain.value, squadId: squad.value, name: name.value.trim(), purpose: `${purpose.value.trim()}\n\nRequired output and acceptance:\n${outputs.value.trim()}`, roleTemplateId: role.value, provider: provider.value, runtime: runtime.value, capabilities: [...capabilityChecks].filter(([, check]) => check.checked).map(([id]) => id), boundaries: lines(boundaries.value) };
+    const payload = JSON.stringify(draft);
+    if (draftRequestPayload !== payload) { draftKey = crypto.randomUUID(); draftRequestPayload = payload; }
+    if (!savedAgent || savedPayload !== payload) { const result = await api(savedAgent ? `/api/agents/${encodeURIComponent(savedAgent.id)}/draft` : '/api/agents', { method: 'POST', body: savedAgent ? JSON.stringify({ ...draft, expectedRevision: savedAgent.revision }) : payload, headers: { 'Idempotency-Key': draftKey } }); savedAgent = result.agent || result; savedPayload = payload; }
+    const result = await api(`/api/agents/${encodeURIComponent(savedAgent.id)}/preview`, { method: 'POST', body: '{}' }); savedAgent = result.agent || savedAgent;
+    renderAgentPreview(content, savedAgent, result.preview || result, dialog, back);
+  });
+}
+async function inspectAgent(agent) {
+  const { dialog, content } = setupShell(agent.name, 'Inspect the current permission and runtime plan before authorizing activation.');
+  content.append(el('div', { class: 'loading-state', role: 'status' }, el('span', { class: 'spinner' }), 'Checking the plan…'));
+  try { const result = await api(`/api/agents/${encodeURIComponent(agent.id)}/preview`, { method: 'POST', body: '{}' }); const current = result.agent || agent; renderAgentPreview(content, current, result.preview || result, dialog, !current.guideOnly && ['draft', 'action_required'].includes(current.state) ? () => openAgentSetup(current.domainId, current) : undefined); }
+  catch (error) { content.replaceChildren(errorPanel(error, () => inspectAgent(agent))); }
+}
+function renderAgentPreview(content, agent, preview, dialog, back) {
+  const errors = el('div'); const digest = preview.digest || preview.planDigest || preview.approvedDigest;
+  const blockers = readableList(preview.errors || preview.blockers || preview.blockedReasons);
+  const grants = preview.capabilities || preview.permissions?.capabilities || preview.effectivePolicy?.capabilities || agent.capabilities || [];
+  const denials = preview.boundaries || preview.permissions?.denies || preview.effectivePolicy?.deniedCapabilities || preview.effectivePolicy?.denies || agent.boundaries || [];
+  const activate = button('Activate reviewed plan', async () => {
+    activate.disabled = true;
+    try { await workspaceAction(`/api/agents/${encodeURIComponent(agent.id)}/activate`, { expectedRevision: agent.revision, approvedDigest: digest }, 'Activation recorded. Check the Agent’s runtime status.'); dialog.close(); }
+    catch (error) { setupError(errors, error); activate.disabled = false; }
+  }, 'primary', 'check');
+  activate.disabled = !digest || preview.valid === false || blockers.length > 0 || !['draft', 'action_required'].includes(agent.state || agent.status);
+  content.replaceChildren(el('div', { class: 'plan-preview' }, sectionTitle('Review the exact plan', `${agent.name} · ${templateFor(agent.roleTemplateId)?.name || agent.roleTemplateId}`), el('p', { class: 'setup-purpose' }, agent.purpose), el('div', { class: 'permission-columns' }, el('div', {}, el('h3', {}, 'Allowed capabilities'), el('ul', { class: 'compact-list' }, readableList(grants).map((item) => el('li', {}, labelFor(item))))), el('div', {}, el('h3', {}, 'Boundaries'), el('ul', { class: 'compact-list' }, readableList(denials).map((item) => el('li', {}, item))))), el('div', { class: 'permission-columns' }, el('div', {}, el('h3', {}, 'Permitted artifacts'), el('p', {}, readableList(preview.effectivePolicy?.allowedOutputs || agent.allowedOutputs).map(labelFor).join(' · '))), el('div', {}, el('h3', {}, 'Separate owner approval'), el('p', {}, readableList(preview.effectivePolicy?.requiresOwnerApproval).map(labelFor).join(' · ') || 'No external action is authorized by this plan.'))), agent.boundaries && el('div', { class: 'setup-purpose' }, el('h3', {}, 'Additional owner instructions'), el('p', {}, agent.boundaries)), sectionTitle('Runtime readiness', runtimeName(agent.runtime?.kind || agent.runtime)), renderReadiness(preview.readiness || preview.runtime?.readiness || preview.runtimeReadiness), blockers.length > 0 && el('div', { class: 'form-error' }, el('strong', {}, 'Resolve these prerequisites before activation.'), el('ul', {}, blockers.map((item) => el('li', {}, item)))), dataNotice('Activation applies this versioned plan. It does not approve any publication. A blocked or unauthenticated runtime remains visibly unavailable.'), digest && el('details', { class: 'plan-receipt' }, el('summary', {}, 'Plan receipt'), el('code', {}, digest)), errors, el('div', { class: 'setup-actions' }, back && button('Edit setup', back), activate)));
+}
+function flowDefinition(workflow) { return workflow.draft || workflow.definition || workflow; }
+function flowName(workflow) { return workflow.name || flowDefinition(workflow).name || 'Workflow'; }
+function sequencePreview(steps) {
+  return el('ol', { class: 'workflow-sequence', 'aria-label': 'Workflow sequence preview' }, (steps || []).map((step, index) => el('li', {}, el('span', { class: 'sequence-number' }, index + 1), el('div', {}, el('strong', {}, step.name || labelFor(step.kind)), el('p', {}, step.kind === 'owner-review' ? 'Owner decision · no publication' : agentFor(step.agentId)?.name || 'Agent assignment required')), index < steps.length - 1 && icon('arrow', 17))));
+}
+function workflowRunRow(run) {
+  const flow = state.domainWorkflows.find((item) => item.id === run.workflowId);
+  return el('a', { class: 'work-row', href: `#run/${encodeURIComponent(run.id)}` }, el('span', { class: 'work-row-icon' }, icon('layers', 19)), el('div', { class: 'work-row-info' }, el('strong', {}, run.title || run.definition?.name || flowName(flow || {})), el('span', {}, projectFor(run.domainId)?.name || 'Domain work', ' · ', run.status === 'waiting_review' ? 'Owner review required' : `Step ${Number(run.stepIndex || 0) + 1}`)), statusBadge(run.status), icon('chevron', 17));
+}
+function scheduleLabel(schedule) {
+  if (!schedule) return 'Manual start';
+  const match = /^(\d+) (\d+) \* \* ([0-6])$/.exec(schedule.cron || '');
+  return match ? `${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][Number(match[3])]} ${match[2].padStart(2, '0')}:${match[1].padStart(2, '0')} · ${schedule.timezone}` : `${schedule.cron} · ${schedule.timezone}`;
+}
+function workflowCard(workflow) {
+  const activated = Boolean(workflow.activeRevisionId); const definition = activated ? workflow.activeDefinition : flowDefinition(workflow); const pendingDraft = workflow.status === 'active_with_draft';
+  const schedule = (state.schedules || []).find((item) => item.workflowId === workflow.id);
+  const pause = schedule?.enabled && button('Pause weekly schedule', async () => {
+    pause.disabled = true;
+    try { await workspaceAction(`/api/domain-workflows/${encodeURIComponent(workflow.id)}/pause-schedule`, { expectedRevision: schedule.revision }, 'Weekly pause recorded. Coordinator delivery status is shown on the workflow.'); }
+    catch (error) { toast(error.message, true); pause.disabled = false; }
+  }, 'quiet compact', 'clock');
+  const runKey = crypto.randomUUID();
+  const run = button('Run now', async () => {
+    run.disabled = true;
+    try { const result = await workspaceAction(`/api/domain-workflows/${encodeURIComponent(workflow.id)}/run`, {}, 'Workflow run admitted.', runKey); navigate('run', (result.run || result.workflowRun || result).id); }
+    catch (error) { toast(error.message, true); run.disabled = false; }
+  }, 'secondary compact', 'arrow'); run.disabled = !activated || !definition || state.workflowEngine?.state !== 'ready';
+  return el('article', { class: 'workflow-card panel' }, el('div', { class: 'agent-card-top' }, el('div', { class: 'eyebrow' }, projectFor(definition?.domainId || workflow.domainId)?.name || 'DOMAIN WORKFLOW'), tag(pendingDraft ? 'Active · draft changes' : activated ? 'Activated' : 'Draft', activated ? 'green' : '')), el('h3', {}, definition?.name || (activated ? 'Active workflow' : flowName(workflow))), el('p', {}, definition?.objective || 'Refresh the workspace to inspect the pinned active definition.'), sequencePreview(definition?.steps || []), el('div', { class: 'agent-card-meta' }, el('span', {}, definition ? `${schedule?.enabled === false && definition.schedule ? 'Weekly paused · ' : ''}${scheduleLabel(definition.schedule)}` : 'Active schedule unavailable'), el('span', {}, `One active Agent · ${(definition?.limits?.stepSeconds || 1200) / 60}m per step`)), schedule && el('p', { class: 'field-hint', role: 'status' }, `Schedule ${schedule.enabled ? 'enabled' : 'pause recorded'} · ${schedule.dispatchStatus === 'confirmed' ? 'coordinator confirmed' : schedule.dispatchStatus === 'pending' ? 'coordinator confirmation pending' : 'coordinator confirmation not recorded'}.`), schedule?.enabled === false && definition?.schedule && dataNotice('Future weekly admission is paused. Existing runs continue. Edit and activate a reviewed schedule to resume.'), pendingDraft && dataNotice(`Draft “${flowName(workflow)}” is saved for review. Run now and any enabled schedule still use the active version above.`), el('div', { class: 'agent-card-actions' }, run, pause, button('Edit setup', () => openWorkflowSetup(workflow.domainId, workflow), 'quiet compact'), (!activated || pendingDraft) && button('Review draft', () => previewSavedWorkflow(workflow), 'quiet compact', 'shield')));
+}
+function coordinatorStatus() {
+  const engine = state.workflowEngine || { state: 'unconfigured', reason: 'Durable coordinator readiness has not been reported.' };
+  const capacity = state.executionCapacity;
+  return el('div', { class: 'coordinator-status panel' }, el('div', {}, icon('pulse', 20), el('strong', {}, 'Durable coordinator'), tag(labelFor(engine.state), engine.state === 'ready' ? 'green' : '')), el('p', {}, engine.reason), capacity && el('p', { class: 'field-hint' }, `Global execution capacity: ${labelFor(capacity.state || capacity.status || 'reserved')}. One Agent may execute at a time.`));
+}
+function renderDomainWorkflows(domainId) {
+  const flows = domainFlows(domainId); const runs = domainRuns(domainId);
+  return el('div', { class: 'page' }, heading('REPEATABLE PROGRESS', 'Domain workflows', 'Build a bounded sequence of work, automatic handoffs and an owner review.', button('Create workflow', () => openWorkflowSetup(domainId), 'primary', 'plus')), coordinatorStatus(), flows.length ? el('div', { class: 'workflow-grid' }, flows.map(workflowCard)) : el('div', { class: 'panel' }, empty('Make useful work repeatable.', 'Start with Agents in a Domain, then define their steps, sources and review point.', button('Create workflow', () => openWorkflowSetup(domainId), 'secondary', 'plus'))), el('section', { class: 'recent-section' }, sectionTitle('Workflow runs', 'Persisted progress, results and review decisions.'), el('div', { class: 'panel' }, runs.length ? runs.map(workflowRunRow) : empty('No workflow runs yet', 'An activated workflow can be started manually or by its configured schedule.'))));
+}
+function openWorkflowSetup(domainId, existingWorkflow) {
+  if (!state.projects.length) { openDomainSetup(); return; }
+  const previous = existingWorkflow ? flowDefinition(existingWorkflow) : null;
+  const domain = el('select', { required: true, disabled: Boolean(existingWorkflow) }, state.projects.map((item) => el('option', { value: item.id }, item.name))); domain.value = previous?.domainId || domainId || state.projects[0].id;
+  const name = el('input', { required: true, maxlength: 120, value: 'Weekly research and content proposals' });
+  const objective = el('textarea', { required: true, rows: 4, maxlength: 4000, placeholder: 'What useful result should arrive for review?' });
+  const stepBox = el('div', { class: 'workflow-step-editor' }); const rows = [];
+  const sourceUrls = el('textarea', { rows: 6, placeholder: 'One approved https:// source URL per line' });
+  const scheduleEnabled = el('input', { type: 'checkbox', checked: true });
+  const day = el('select', {}, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((label, index) => el('option', { value: index, selected: index === 1 }, label)));
+  const time = el('input', { type: 'time', value: '09:00', required: true });
+  const timezone = el('input', { value: 'Europe/Madrid', required: true, placeholder: 'IANA timezone, e.g. Europe/Madrid' });
+  const scheduleFields = el('div', { class: 'form-row' }, setupField('Day', day), setupField('Local time', time), setupField('Timezone', timezone));
+  scheduleEnabled.addEventListener('change', () => { scheduleFields.hidden = !scheduleEnabled.checked; day.disabled = time.disabled = timezone.disabled = !scheduleEnabled.checked; });
+  function populateSources() {
+    sourceUrls.value = [...new Set([...(projectFor(domain.value)?.researchSources || []), ...(state.sourceCatalog || [])].map((item) => typeof item === 'string' ? item : item.url).filter(Boolean))].join('\n');
+  }
+  function addStep(title = 'Agent step', roleId, instructions = '', original) {
+    const agents = domainAgents(domain.value).filter(item => !item.guideOnly);
+    const step = { id: `step-${crypto.randomUUID()}`, name: el('input', { required: true, value: title, maxlength: 120 }), agent: el('select', { required: true }, el('option', { value: '' }, 'Choose an Agent'), agents.map((item) => el('option', { value: item.id }, `${item.name} · ${templateFor(item.roleTemplateId)?.name || item.roleTemplateId}`))), instructions: el('textarea', { required: true, rows: 3, value: instructions, placeholder: 'Describe the work, required evidence and output.' }), output: el('input', { value: roleId === 'researcher' ? 'summary, topics, citations' : ['content-editor', 'social-manager'].includes(roleId) ? 'summary, topics' : 'summary', required: true, placeholder: 'summary, topics, citations' }), capabilityBox: el('div', { class: 'permission-choices' }), checks: new Map() };
+    // Textareas receive their initial text as content, not a value attribute.
+    step.instructions.value = instructions;
+    if (original) { step.id = original.id; step.agent.value = original.agentId; step.output.value = (original.outputContract?.requiredFields || ['summary']).join(', '); }
+    step.maxTopics = el('input', { type: 'number', min: 0, max: 3, required: true, value: original?.outputContract?.maxTopics ?? 3 });
+    step.repository = el('select', {}, el('option', { value: '' }, 'Choose a repository'), repositoryBindings(projectFor(domain.value)).map((resource) => el('option', { value: resource.id }, resource.name || resource.id)));
+    if (step.repository.options.length === 2) step.repository.selectedIndex = 1;
+    if (original?.repositoryBindingId) step.repository.value = original.repositoryBindingId;
+    const repositoryField = setupField('Repository for code preparation', step.repository, 'This binding is pinned in the reviewed workflow.');
+    step.mediaTypes = new Map();
+    const mediaBox = el('div', { class: 'permission-choices' }, [['text/markdown', 'Markdown specification'], ['text/plain', 'Plain text'], ['application/json', 'Structured JSON'], ['image/png', 'PNG mockup or screenshot'], ['image/jpeg', 'JPEG mockup or screenshot']].map(([value, label]) => { const checkbox = el('input', { type: 'checkbox', checked: original ? (original.outputContract?.mediaTypes || ['text/markdown', 'application/json']).includes(value) : value === 'text/markdown' }); step.mediaTypes.set(value, checkbox); return el('label', { class: 'choice-line' }, checkbox, el('span', {}, label)); }));
+    const updateRepository = () => { const required = Boolean(step.checks.get('code.prepare')?.checked); repositoryField.hidden = !required; step.repository.required = required; step.repository.disabled = !required; };
+    const selected = agents.find((item) => item.roleTemplateId === roleId); if (selected) step.agent.value = selected.id;
+    let initialCapabilities = true;
+    const updateCapabilities = () => {
+      step.checks.clear(); const agent = agentFor(step.agent.value);
+      step.capabilityBox.replaceChildren(...[...new Set([...(agent?.capabilities || []), ...(initialCapabilities ? original?.capabilities || [] : [])])].map((cap) => { const id = typeof cap === 'string' ? cap : cap.id; const checkbox = el('input', { type: 'checkbox', checked: !['git.release', 'social.publish'].includes(id), disabled: ['git.release', 'social.publish'].includes(id), onchange: updateRepository }); step.checks.set(id, checkbox); return el('label', { class: 'choice-line' }, checkbox, el('span', {}, labelFor(id))); }));
+      if (!agent) step.capabilityBox.append(el('p', { class: 'field-hint' }, 'Choose an Agent to see its requested capabilities.'));
+      if (!original && agent?.roleTemplateId === 'designer') for (const [type, checkbox] of step.mediaTypes) checkbox.checked = ['text/markdown', 'image/png', 'image/jpeg'].includes(type);
+      initialCapabilities = false; updateRepository();
+    };
+    step.agent.addEventListener('change', updateCapabilities); updateCapabilities();
+    if (original) { for (const [id, check] of step.checks) check.checked = (original.capabilities || []).includes(id); updateRepository(); }
+    const remove = button('Remove step', () => { rows.splice(rows.indexOf(step), 1); drawSteps(); }, 'quiet compact', 'close');
+    step.up = button('Move up', () => { const index = rows.indexOf(step); if (index > 0) { [rows[index - 1], rows[index]] = [rows[index], rows[index - 1]]; drawSteps(); } }, 'quiet compact');
+    step.down = button('Move down', () => { const index = rows.indexOf(step); if (index < rows.length - 1) { [rows[index + 1], rows[index]] = [rows[index], rows[index + 1]]; drawSteps(); } }, 'quiet compact');
+    step.node = el('section', { class: 'editable-step panel' }, el('div', { class: 'agent-card-top' }, el('strong', {}, 'Agent step'), remove), setupField('Step name', step.name), setupField('Assigned Agent', step.agent), setupField('Instructions and acceptance', step.instructions), setupField('Required output fields', step.output, 'Comma-separated field names in the result contract.'), setupField('Maximum topics', step.maxTopics, 'Zero to three topics in this step’s result.'), el('div', { class: 'form-field' }, el('label', {}, 'Permitted artifact formats'), mediaBox), el('div', { class: 'form-field' }, el('label', {}, 'Capabilities for this step'), step.capabilityBox), repositoryField, el('div', { class: 'setup-actions' }, step.up, step.down));
+    rows.push(step); drawSteps();
+  }
+  function drawSteps() { rows.forEach((step, index) => { step.up.disabled = index === 0; step.down.disabled = index === rows.length - 1; }); stepBox.replaceChildren(...rows.map((step) => step.node), el('div', { class: 'owner-review-step' }, icon('shield', 21), el('div', {}, el('strong', {}, 'Owner review'), el('p', {}, 'The final step always waits for your decision. It does not publish.')))); }
+  function resetSteps() {
+    rows.length = 0;
+    addStep('Research useful topics', 'researcher', 'Research the approved sources. Propose up to three distinct useful topics with citations, relevance and uncertainty. Report no change when evidence is insufficient.');
+    addStep('Prepare content proposals', 'content-editor', 'Use the research handoff to prepare source-linked content proposals. Preserve uncertainty and acceptance criteria.');
+    if (!projectFor(domain.value)?.publishing) addStep('Prepare LinkedIn suggestions', 'social-manager', 'Prepare LinkedIn draft suggestions for the selected topics. Do not publish, send or claim approval.');
+  }
+  domain.addEventListener('change', () => { resetSteps(); populateSources(); });
+  if (previous) {
+    name.value = previous.name; objective.value = previous.objective; sourceUrls.value = (previous.sourcePolicy?.urls || []).join('\n');
+    for (const step of previous.steps.filter((item) => item.kind === 'agent')) addStep(step.name, undefined, step.instructions, step);
+    scheduleEnabled.checked = Boolean(previous.schedule);
+    if (previous.schedule) { const [minute, hour, , , weekday] = previous.schedule.cron.split(' '); day.value = weekday; time.value = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`; timezone.value = previous.schedule.timezone; }
+    scheduleEnabled.dispatchEvent(new Event('change'));
+  } else { resetSteps(); populateSources(); }
+  let savedWorkflow = existingWorkflow, savedPayload = previous ? JSON.stringify(previous) : '', requestPayload = '', draftKey = crypto.randomUUID();
+  const add = button('Add Agent step', () => addStep(), 'secondary compact', 'plus');
+  guidedSetup(existingWorkflow ? 'Edit workflow draft' : 'Create a workflow', [
+    { prompt: 'What result should this workflow produce?', fields: [setupField('Domain', domain), setupField('Workflow name', name), setupField('Objective', objective)], summary: () => `${name.value} · ${projectFor(domain.value)?.name}` },
+    { prompt: 'Which Agents should do each piece of work?', fields: [dataNotice('Handoffs are automatic within this approved sequence. Each receiving Agent keeps its own permissions.'), stepBox, add], summary: () => `${rows.length} Agent steps, followed by owner review.` },
+    { prompt: 'Which sources and schedule should it use?', fields: [setupField('Approved public sources', sourceUrls, 'Review exact source URLs. Do not enter credentials or private authenticated URLs.'), el('label', { class: 'choice-line schedule-choice' }, scheduleEnabled, el('span', {}, 'Run weekly')), scheduleFields, existingWorkflow?.activeDefinition?.schedule && dataNotice('To stop future weekly occurrences, clear Run weekly, then preview and activate the manual version. Existing runs keep their captured plan.'), dataNotice('Up to three topics · no overlapping occurrence · one active Agent · at most twenty minutes per step and two rework cycles.')], summary: () => `${lines(sourceUrls.value).length} source URLs · ${scheduleEnabled.checked ? `${day.selectedOptions[0].textContent} at ${time.value} (${timezone.value})` : 'Manual start only'}` },
+  ], async ({ content, dialog, back }) => {
+    if (!rows.length) throw new Error('Add at least one Agent step.');
+    const [hour, minute] = time.value.split(':').map(Number);
+    const draft = { domainId: domain.value, name: name.value.trim(), objective: objective.value.trim(), steps: [...rows.map((step) => ({ id: step.id, name: step.name.value.trim(), kind: 'agent', agentId: step.agent.value, capabilities: [...step.checks].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), ...(step.checks.get('code.prepare')?.checked ? { repositoryBindingId: step.repository.value } : {}), instructions: step.instructions.value.trim(), outputContract: { mediaTypes: [...step.mediaTypes].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), requiredFields: step.output.value.split(',').map((item) => item.trim()).filter(Boolean), maxTopics: Number(step.maxTopics.value) } })), previous?.steps.at(-1) || { id: 'owner-review', name: 'Owner review', kind: 'owner-review' }], sourcePolicy: { urls: lines(sourceUrls.value) }, limits: previous?.limits || { stepSeconds: 1200, maxRework: 2, maxActiveAgents: 1 }, ...(scheduleEnabled.checked ? { schedule: { cron: `${minute} ${hour} * * ${day.value}`, timezone: timezone.value.trim(), catchupSeconds: previous?.schedule?.catchupSeconds || 86400, overlap: 'skip' } } : {}) };
+    const response = await api('/api/domain-workflows/preview', { method: 'POST', body: JSON.stringify({ draft }) });
+    const preview = response.preview || response; const normalized = preview.definition || draft; const payload = JSON.stringify(normalized);
+    if (preview.definition && (!savedWorkflow || savedPayload !== payload)) {
+      if (requestPayload !== payload) { draftKey = crypto.randomUUID(); requestPayload = payload; }
+      const saved = await api(savedWorkflow ? `/api/domain-workflows/${encodeURIComponent(savedWorkflow.id)}/draft` : '/api/domain-workflows', { method: 'POST', headers: { 'Idempotency-Key': draftKey }, body: JSON.stringify({ draft: normalized, ...(savedWorkflow ? { expectedRevision: savedWorkflow.revision } : {}) }) });
+      savedWorkflow = { ...(saved.workflow || saved), ...(existingWorkflow?.activeDefinition ? { activeDefinition: existingWorkflow.activeDefinition } : {}) }; savedPayload = payload;
+    }
+    renderWorkflowPreview(content, preview, normalized, dialog, back, preview.definition ? savedWorkflow : undefined);
+  });
+}
+async function previewSavedWorkflow(workflow) {
+  const { content, dialog } = setupShell(flowName(workflow), 'Review this saved workflow before enabling its steps and schedule.');
+  const draft = flowDefinition(workflow); content.append(el('p', { class: 'field-hint' }, 'Validating the saved draft…'));
+  try { const result = await api('/api/domain-workflows/preview', { method: 'POST', body: JSON.stringify({ draft }) }); renderWorkflowPreview(content, result.preview || result, draft, dialog, () => openWorkflowSetup(workflow.domainId, workflow), workflow); }
+  catch (error) { content.replaceChildren(errorPanel(error)); }
+}
+function renderWorkflowPreview(content, preview, draft, dialog, back, existing) {
+  let saved = existing; const errorBox = el('div'); const problems = readableList(preview.errors); const saveKey = crypto.randomUUID();
+  const activate = button(existing?.activeRevisionId ? 'Activate reviewed replacement' : 'Activate reviewed workflow', async () => {
+    activate.disabled = true;
+    try {
+      if (!saved) { const result = await api('/api/domain-workflows', { method: 'POST', body: JSON.stringify({ draft }), headers: { 'Idempotency-Key': saveKey } }); saved = result.workflow || result; }
+      await workspaceAction(`/api/domain-workflows/${encodeURIComponent(saved.id)}/activate`, { expectedRevision: saved.revision, previewDigest: preview.digest }, 'Workflow activated. Its review boundaries are preserved.');
+      dialog.close(); navigate('workflows');
+    } catch (error) { setupError(errorBox, error); activate.disabled = false; }
+  }, 'primary', 'check'); activate.disabled = preview.valid === false || problems.length > 0 || !preview.digest;
+  const permissions = preview.permissions;
+  const permissionsList = Array.isArray(permissions) ? permissions : permissions && typeof permissions === 'object' ? Object.entries(permissions).map(([name, value]) => ({ name, capabilities: value })) : [];
+  content.replaceChildren(el('div', { class: 'plan-preview' }, sectionTitle('Preview the sequence', draft.name), existing && dataNotice(existing.activeRevisionId ? 'Draft saved. The active workflow and schedule stay in effect until this replacement is activated.' : 'Draft saved. It will run only after activation.'), el('p', { class: 'setup-purpose' }, draft.objective), sequencePreview(preview.steps || preview.definition?.steps || draft.steps), sectionTitle('Scope and permissions', 'Each Agent uses its own grants; this workflow cannot expand them.'), el('div', { class: 'workflow-permissions' }, (permissionsList.length ? permissionsList : draft.steps.filter((step) => step.kind === 'agent')).map((step) => el('div', { class: 'permission-summary' }, el('strong', {}, step.name || step.stepName || draft.steps.find((item) => item.id === step.stepId)?.name || agentFor(step.agentId)?.name || 'Step'), el('p', {}, readableList(step.capabilities || step.allowedCapabilities).map(labelFor).join(' · ') || 'No additional capabilities requested')))), el('div', { class: 'schedule-summary' }, icon('clock', 19), el('p', {}, draft.schedule ? `${scheduleLabel(draft.schedule)}. Overlaps are skipped; catch-up window: ${(draft.schedule.catchupSeconds || 86400) / 3600} hours.` : existing?.activeDefinition?.schedule ? 'Manual start only. Activation stops future weekly occurrences; existing runs keep their captured plan.' : 'Manual start only. No recurring schedule.')), el('details', { class: 'plan-receipt' }, el('summary', {}, `${draft.sourcePolicy?.urls?.length || 0} approved source URLs`), el('ul', { class: 'compact-list' }, (draft.sourcePolicy?.urls || []).map((url) => el('li', {}, safeUrl(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url) : url)))), problems.length > 0 && el('div', { class: 'form-error' }, el('strong', {}, 'The plan needs changes.'), el('ul', {}, problems.map((item) => el('li', {}, item)))), dataNotice('Activation approves bounded research, preparation and handoffs. Publication still requires its own exact owner decision.'), preview.digest && el('details', { class: 'plan-receipt' }, el('summary', {}, 'Definition receipt'), el('code', {}, preview.digest)), errorBox, el('div', { class: 'setup-actions' }, back && button('Edit steps and permissions', back), existing && button('Keep draft and close', () => dialog.close(), 'secondary'), activate)));
+}
+async function downloadWorkflowArtifact(artifact) {
+  try {
+    const blob = await api(`/api/workflow-artifacts/${encodeURIComponent(artifact.id)}`, { blob: true });
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+    const link = el('a', { href: url, download: (artifact.name || 'workflow-artifact').split('/').pop() });
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { toast(error.message, true); }
+}
+function renderEvidenceCoverage(quality) {
+  if (!quality) return null;
+  const label = { supported: 'Sources linked', needs_review: 'Check the evidence', abstained: 'No recommendation' }[quality.verdict];
+  return el('aside', { class: 'evidence-coverage', 'aria-label': 'Research evidence' },
+    el('strong', {}, label || 'Research evidence'),
+    el('p', {}, `${quality.citedPages} of ${quality.capturedPages} captured pages cited · ${quality.articleCitations} article citations · ${quality.datedCitations} dated citations`),
+    quality.failedPages > 0 && el('p', {}, `Could not capture ${quality.failedPages} ${quality.failedPages === 1 ? 'page' : 'pages'}.`),
+    quality.warnings.length > 0 && el('ul', { class: 'compact-list' }, quality.warnings.map(warning => el('li', {}, warning))),
+    el('p', {}, 'These checks measure source coverage. Verify claims against the cited material before using them.'));
+}
+function renderResultContent(result) {
+  const output = result.output || result.result || result;
+  const topics = Array.isArray(output.topics) ? output.topics : Array.isArray(output.recommendations) ? output.recommendations : [];
+  const drafts = Array.isArray(output.socialDrafts) ? output.socialDrafts : Array.isArray(output.drafts) ? output.drafts : [];
+  const sources = Array.isArray(output.sources) ? output.sources : Array.isArray(output.citations) ? output.citations : [];
+  const artifacts = result.artifacts || output.artifacts || output.artifactRefs || [];
+  return el('div', { class: 'workflow-result' }, renderEvidenceCoverage(output.researchQuality),
+    (output.preparedCaseId || result.preparedCaseId) && el('a', { class: 'button secondary compact', href: `#case/${encodeURIComponent(output.preparedCaseId || result.preparedCaseId)}` }, 'Review prepared code and evidence', icon('arrow', 16)), output.summary && el('p', { class: 'result-text' }, output.summary), output.content && el('p', { class: 'result-text' }, output.content), output.markdown && el('pre', { class: 'text-artifact', tabindex: '0' }, output.markdown),
+    topics.map((topic, index) => {
+      const flags = output.researchQuality?.topics?.find(item => item.index === index + 1)?.flags ?? [];
+      const links = output.researchQuality && Array.isArray(topic?.sourceUrls)
+        ? [...new Set(topic.sourceUrls.filter(url => typeof url === 'string' && safeUrl(url)))] : [];
+      return el('article', { class: 'recommendation-card' },
+        el('h4', {}, typeof topic === 'string' ? topic : topic?.title || topic?.topic || 'Research topic'),
+        el('p', {}, topic?.summary || topic?.rationale || topic?.description || topic?.angle || ''),
+        typeof topic?.evidence === 'string' && topic.evidence && el('p', { class: 'field-hint' }, el('strong', {}, 'Agent evidence · '), topic.evidence),
+        links.length > 0 && el('ul', { class: 'citation-list' }, links.map(url => el('li', {}, el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url)))),
+        topic?.uncertainty && el('p', { class: 'field-hint' }, topic.uncertainty),
+        flags.length > 0 && el('ul', { class: 'compact-list evidence-flags' }, flags.map(flag => el('li', {}, flag))));
+    }),
+    drafts.map((draft) => el('div', { class: 'social-draft' }, el('span', { class: 'eyebrow' }, typeof draft === 'object' ? draft.channel || 'SOCIAL DRAFT' : 'SOCIAL DRAFT'), el('p', { class: 'result-text' }, typeof draft === 'string' ? draft : draft.text || draft.content || draft.body || ''))), sources.length > 0 && el('ul', { class: 'citation-list' }, sources.map((source) => { const url = typeof source === 'string' ? source : source.url; return el('li', {}, safeUrl(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, typeof source === 'string' ? source : source.title || url) : typeof source === 'string' ? source : source.title || source.locator || 'Source reference'); })), artifacts.length > 0 && el('ul', { class: 'artifact-list' }, artifacts.map((artifact) => el('li', {}, icon('file', 16), el('div', {}, artifact.id ? button(artifact.name || artifact.path || 'Download artifact', () => downloadWorkflowArtifact(artifact), 'quiet compact', 'download') : el('strong', {}, artifact.name || artifact.path || artifact.artifactId || 'Artifact'), (artifact.sha256 || artifact.digest) && el('code', {}, artifact.sha256 || artifact.digest))))), output.openQuestions?.length > 0 && el('div', { class: 'result-questions' }, el('h4', {}, 'Open questions'), output.openQuestions.map((item) => el('p', {}, item.blocking ? tag('Blocking') : null, item.question))), (output.limitations || output.knownLimitations)?.length > 0 && el('div', {}, el('h4', {}, 'Limitations'), el('ul', { class: 'compact-list' }, readableList(output.limitations || output.knownLimitations).map((item) => el('li', {}, item)))));
+}
+function openWritingBrief(run, note, plan) {
+  const domain = projectFor(run.domainId);
+  const site = domain.publishing;
+  const topics = [...run.results].reverse().find(item => item.output.topics?.length)?.output.topics ?? [];
+  const options = topics.map(item => typeof item === 'string' ? item : item?.title).filter(Boolean);
+  const selected = el('select', {}, el('option', { value: '' }, 'Use my own direction'), options.map(title => el('option', { value: title }, title)));
+  const brief = el('textarea', { required: true, rows: 5, maxlength: 3500, placeholder: 'What should the Developer write and illustrate?' });
+  brief.value = note.value.trim() || run.decisions.at(-1)?.note || '';
+  const slug = el('input', { required: true, maxlength: 100, pattern: '[a-z0-9]+(?:\\x2d[a-z0-9]+)*', placeholder: 'my-article' });
+  const preview = el('p', { class: 'field-hint' });
+  const update = () => { preview.textContent = site.baseUrl + (slug.value || 'my-article') + '/'; };
+  const proposeSlug = () => {
+    slug.value = brief.value.split('\n')[0].normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 85).replace(/^-|-$/g, ''); update();
+  };
+  proposeSlug();
+  if (plan) { selected.value = note.value; selected.disabled = true; }
+  selected.onchange = () => { if (selected.value) { brief.value = selected.value; proposeSlug(); } };
+  slug.oninput = update;
+  const agents = domainAgents(run.domainId).filter(agent => agent.state === 'active' &&
+    ['content-editor', 'social-manager'].includes(agent.roleTemplateSnapshot?.baseRoleTemplateId ?? agent.roleTemplateId) &&
+    ['context.read', 'artifact.write', 'social.draft'].every(grant => agent.capabilities.includes(grant)));
+  const manager = el('select', { required: true }, agents.map(agent => el('option', { value: agent.id }, agent.name)));
+  const social = agents.find(agent => agent.roleTemplateId === 'social-manager');
+  if (social) manager.value = social.id;
+  const accepting = run.status === 'waiting_review';
+  simpleSetup('Write the blog post', 'The Developer gets the latest editorial files and your feedback in an isolated checkout. You review the patch before release.',
+    [setupField('Suggested angle', selected), setupField('Writing brief', brief), setupField('Article slug', slug, 'Lowercase letters, numbers and hyphens.'), preview,
+      setupField('After publication · X and LinkedIn', manager, agents.length ? 'Home Lab checks the production page after patch acceptance. The chosen manager drafts both posts for review only.' : 'Activate a Content or Social manager with social.draft in this Domain first.'),
+      dataNotice('Repository · ' + (repositoryBindings(domain).find(item => item.id === site.repositoryBindingId)?.name || site.repositoryBindingId) + ' · ' + site.directory)],
+    accepting ? 'Accept and assign Developer' : 'Assign Developer', async () => {
+      const agent = agentFor(manager.value);
+      if (!agent) throw new Error('Choose a manager for the post-publication drafts.');
+      const result = await api('/api/workflow-runs/' + encodeURIComponent(run.id) + '/article', {
+        method: 'POST', body: JSON.stringify({ expectedRevision: run.revision, actionDigest: accepting ? run.reviewDigest : run.decisions.at(-1).actionDigest,
+          brief: brief.value.trim(), note: note.value.trim(), plan, slug: slug.value, agentId: agent.id, agentRevision: agent.revision }),
+      });
+      state.reviewNotes.delete('run:' + run.id);
+      navigate('case', result.case.id);
+    });
+}
+
+let openTrace = '';
+function workHistory(kind, id) {
+  const query = new URLSearchParams({ [kind]: id }).toString();
+  const body = el('div', { 'aria-live': 'polite' });
+  const panel = el('details', { class: 'panel work-history', open: openTrace === query },
+    el('summary', {}, 'Full work history'), body);
+  panel.addEventListener('toggle', async () => {
+    if (!panel.open) { if (openTrace === query) openTrace = ''; return; }
+    openTrace = query;
+    body.textContent = 'Reading linked work…';
+    try {
+      const trace = await api('/api/trace?' + query);
+      body.replaceChildren(el('ol', {}, trace.stages.map(stage => {
+        const href = stage.runId ? '#run/' + encodeURIComponent(stage.runId) : stage.caseId ? '#case/' + encodeURIComponent(stage.caseId) : null;
+        const label = stage.label;
+        return el('li', {},
+          el('div', {}, href && href !== location.hash ? el('a', { class: 'text-link', href }, label) : el('strong', {}, label),
+            stage.kind === 'release' && safeUrl(stage.pr?.url) && el('a', { class: 'text-link', href: stage.pr.url, target: '_blank', rel: 'noopener noreferrer' }, ' · PR #' + stage.pr.number),
+            stage.targetStepId && el('span', {}, ' · ' + labelFor(stage.targetStepId))),
+          el('span', {}, labelFor(stage.status)),
+          stage.at && el('time', { datetime: stage.at }, new Date(stage.at).toLocaleString()));
+      })));
+    } catch (error) { body.textContent = error.message; }
+  });
+  return panel;
+}
+
+function articleProgress(c, fromRun = false) {
+  if (!c?.article) return null;
+  const receipt = state.publications?.find(item => item.id === c.id);
+  const social = state.workflowRuns.find(item => item.id === receipt?.socialRunId);
+  const manager = agentFor(c.article.agentId)?.name ?? 'Assigned manager';
+  const accepted = c.status === 'accepted';
+  const published = Boolean(receipt?.socialRunId);
+  const labels = {
+    article_mismatch: 'The page does not match the reviewed title and article text. Check the URL and published copy.',
+    configuration_changed: 'The assigned manager, site or repository has changed. Check the Domain configuration.',
+    awaiting_publication: 'The production page is not verified yet.',
+  };
+  const verify = button('Check publication', async () => {
+    verify.disabled = true;
+    try {
+      const result = await workspaceAction('/api/cases/' + c.id + '/publication', {});
+      toast(result.publication.socialRunId ? 'Article verified. Drafting work linked.' : result.publication.cause || labels[result.publication.state] || 'Waiting for publication.');
+    } catch (error) { toast(error.message, true); } finally { verify.disabled = false; }
+  }, 'secondary compact');
+  const step = (title, detail, ready) => el('div', { class: ready ? 'reached' : '' }, el('strong', {}, title), el('span', {}, detail));
+  return el('section', { class: 'panel article-progress' }, sectionTitle('Article and distribution', c.title),
+    el('div', { class: 'article-route' },
+      step('1 · Developer', accepted ? 'Patch accepted' : STATUS[c.status] || labelFor(c.status), true),
+      step('2 · Pull request', c.release ? (c.release.pr ? '#' + c.release.pr.number + ' · ' : '') + (RELEASE_STATUS[c.release.state] || labelFor(c.release.state)) : accepted ? 'No PR requested' : 'After patch review', Boolean(c.release?.pr)),
+      step('3 · Public article', published ? 'Verified live' : receipt?.code ? labelFor(receipt.state) : accepted ? 'Awaiting verification' : 'After patch review', published),
+      step('4 · X and LinkedIn', social ? STATUS[social.status] || labelFor(social.status) : manager + ' · waiting', Boolean(social))),
+    el('p', {}, published ? (social?.status === 'accepted' ? 'You accepted both drafts. No social posts were sent.' : 'The published page was verified. Both drafts require your review. Nothing is posted automatically.') :
+      accepted ? (receipt?.cause || labels[receipt?.state] || 'Watching for the approved article on the production site.') :
+        'A release may deploy the article. The manager starts only after the reviewed article is verified on the public site.'),
+    receipt?.recovery && el('p', {}, receipt.recovery),
+    receipt?.checkedAt && el('p', { class: 'field-hint' }, 'Check ' + receipt.attempts + ' · ' + new Date(receipt.checkedAt).toLocaleString(),
+      receipt.correlationId && ' · Reference ' + receipt.correlationId),
+    el('p', { class: 'field-hint' }, published ? el('a', { class: 'text-link', href: c.article.url, target: '_blank', rel: 'noopener noreferrer' }, c.article.url) : c.article.url,
+      receipt?.nextCheckAt && ' · Next check ' + new Date(receipt.nextCheckAt).toLocaleString()),
+    el('div', { class: 'setup-actions' },
+      el('a', { class: 'button secondary compact', href: fromRun ? '#case/' + c.id : '#run/' + encodeURIComponent(c.article.runId) }, fromRun ? 'Open Developer work' : 'Editorial history'),
+      c.article.plan && el('a', { class: 'button secondary compact', href: '#backlog/' + (c.domainId || c.projectId) + '/' + encodeURIComponent(c.article.plan.outcomeId) }, 'Open lifecycle case'),
+      accepted && !published && verify,
+      published && el('a', { class: 'button primary compact', href: '#run/' + encodeURIComponent(receipt.socialRunId) }, 'Open social drafts')));
+}
+
+function runConversation(run, definition) {
+  const items = [];
+  const results = run.results ?? [];
+  const when = iso => iso ? new Date(iso).toLocaleString() : '';
+  for (let round = 0; round <= (run.reworkCount || 0); round++) {
+    for (const result of results.filter(item => (item.reworkOrdinal ?? 0) === round)) {
+      const attempt = run.attempts?.find(item => item.id === result.attemptId);
+      const step = definition.steps.find(item => item.id === result.stepId);
+      const versions = results.filter(item => item.stepId === result.stepId);
+      const index = versions.indexOf(result);
+      const prior = index < versions.length - 1;
+      const title = (step?.name || result.stepId) + (versions.length > 1 ? ' · V' + (index + 1) : '');
+      const author = agentFor(attempt?.agentId || step?.agentId)?.name || 'Recorded output';
+      const detail = [author, when(attempt?.completedAt), prior && 'Earlier version'].filter(Boolean).join(' · ');
+      items.push(prior ? el('details', { class: 'panel result-panel' }, el('summary', {}, title + ' · ' + detail), renderResultContent(result))
+        : el('section', { class: 'panel result-panel' }, sectionTitle(title, detail), renderResultContent(result)));
+    }
+    const decision = run.decisions?.[round];
+    if (decision) {
+      const target = definition.steps.find(step => step.id === decision.targetStepId);
+      const choice = decision.choice === 'rework' ? 'You requested changes from ' + (agentFor(target?.agentId)?.name || target?.name || 'the team') :
+        decision.choice === 'accept' ? 'You accepted the preparation' : 'You rejected the preparation';
+      items.push(el('section', { class: 'panel decision-receipt' }, el('h3', {}, choice), el('p', { class: 'field-hint' }, when(decision.at)),
+        decision.note && el('blockquote', {}, decision.note)));
+    }
+  }
+  return el('div', { class: 'workflow-results' }, items);
+}
+
+function renderWorkflowRun(id) {
+  const run = state.workflowRuns.find((item) => item.id === id);
+  if (!run) return el('div', { class: 'page' }, empty('Workflow run not found', 'Refresh the workspace or open a run from its Domain.', button('View workflows', () => navigate('workflows'))));
+  const workflow = state.domainWorkflows.find((item) => item.id === run.workflowId); const definition = run.definition || flowDefinition(workflow || {});
+  const agentSteps = (definition.steps || []).filter((step) => step.kind === 'agent');
+  const reworkTarget = el('select', { 'aria-label': 'Restart rework from step' }, agentSteps.map((step) => el('option', { value: step.id }, step.name))); reworkTarget.value = agentSteps.at(-1)?.id || '';
+  const note = el('textarea', { rows: 3, placeholder: 'Record your judgment or explain the requested changes.', 'aria-label': 'Workflow review note', oninput: (event) => state.reviewNotes.set(`run:${id}`, event.target.value) }); note.value = state.reviewNotes.get(`run:${id}`) || '';
+  const review = async (choice) => {
+    if (state.pending.has(id)) return; state.pending.add(id); render();
+    try { await workspaceAction(`/api/workflow-runs/${encodeURIComponent(id)}/review`, { choice, expectedRevision: run.revision, actionDigest: run.reviewDigest, note: note.value.trim(), ...(choice === 'rework' ? { targetStepId: reworkTarget.value } : {}) }, choice === 'accept' ? 'Prepared work accepted. Nothing was published.' : choice === 'rework' ? 'Bounded rework requested.' : 'Prepared work rejected.'); }
+    catch (error) { toast(error.message, true); }
+    finally { state.pending.delete(id); render(); }
+  };
+  const accept = button('Accept prepared result', () => review('accept'), 'primary', 'check'); const rework = button('Request rework', () => review('rework')); const reject = button('Reject', () => review('reject'), 'quiet');
+  accept.disabled = rework.disabled = reject.disabled = state.pending.has(id) || !run.reviewDigest;
+  rework.disabled ||= Number(run.reworkCount || 0) >= (definition.limits?.maxRework ?? 2);
+  reworkTarget.disabled = rework.disabled;
+  const articles = state.cases.filter(item => item.article?.runId === id);
+  const developer = articles.length > 0;
+  const source = state.cases.find(item => state.publications?.some(p => p.id === item.id && p.socialRunId === id));
+  const editorial = projectFor(run.domainId)?.publishing && run.results?.some(result => result.output?.topics?.length);
+  if (editorial) { accept.textContent = 'Accept only'; accept.className = 'button secondary'; }
+  const assign = editorial && !developer && button(run.status === 'accepted' ? 'Assign Developer' : 'Accept and assign Developer',
+    () => openWritingBrief(run, note), 'primary', 'code');
+  return el('div', { class: 'page' }, el('a', { class: 'back-link', href: '#workflows' }, '← Workflows'),
+    heading(projectFor(run.domainId)?.name || 'DOMAIN WORK', run.title || run.definition?.name || flowName(workflow || {}),
+      'Agent handoffs and your decisions in order.', statusBadge(run.status)),
+    coordinatorStatus(), sequencePreview(definition.steps || []),
+    el('div', { class: 'run-summary panel' }, el('span', {}, 'Step ' + (Number(run.stepIndex || 0) + 1)),
+      el('span', {}, (run.reworkCount || 0) + ' of ' + (definition.limits?.maxRework ?? 2) + ' rework cycles used'), el('span', {}, 'Revision ' + run.revision)),
+    (run.error || run.blockedReason || run.reason) && errorPanel({ message: run.error?.message || run.error || run.blockedReason || run.reason }),
+    workHistory('run', id), articles.map(item => articleProgress(item, true)),
+    source && el('section', { class: 'panel article-progress' }, sectionTitle('Verified publication', 'Drafts are private until you choose to post them separately.'),
+      el('a', { class: 'text-link', href: source.article.url, target: '_blank', rel: 'noopener noreferrer' }, run.input.article.title),
+      el('div', { class: 'setup-actions' }, el('a', { class: 'button secondary compact', href: '#case/' + source.id }, 'Developer work'))),
+    run.status === 'accepted' && assign && el('section', { class: 'panel article-progress' },
+      sectionTitle('Ready to write', 'Your acceptance saved the editorial direction. Choose the article and assign the Developer to prepare a patch.', assign)),
+    runConversation(run, definition),
+    !run.results?.length && el('div', { class: 'panel' }, empty('Results will appear here', run.status === 'blocked' ? 'Resolve the recorded prerequisite to continue.' : 'The work record is saved independently of this browser.')),
+    run.status === 'waiting_review' && el('section', { class: 'panel workflow-review' },
+      sectionTitle('Your review', editorial ? 'Assign a Developer to write the post, or save this decision without starting work.' : 'Acceptance records this preparation. It does not publish a post.'),
+      setupField('Start requested rework from', reworkTarget, 'The selected step and following steps run again within the rework limit.'), note,
+      el('div', { class: 'setup-actions' }, reject, rework, accept, assign)),
+    run.status === 'accepted' && !developer && !assign && dataNotice('The preparation was accepted. No publication is performed by this workflow.'));
+}
+function navItem(label, symbol, view, count) {
+  const current = route();
+  return el('a', { class: `nav-item ${current.view === view || (view === 'work' && current.view === 'case') ? 'active' : ''}`, href: `#${view}`, 'aria-current': current.view === view ? 'page' : undefined }, icon(symbol, 20), el('span', {}, label), count ? el('span', { class: 'nav-count' }, count) : null);
+}
+function syncNavigation() {
+  const hidden = window.matchMedia('(max-width: 740px)').matches && !document.body.classList.contains('nav-open');
+  $('#sidebar').inert = hidden;
+  $('#sidebar').setAttribute('aria-hidden', String(hidden));
+}
+function setNavigation(open) {
+  document.body.classList.toggle('nav-open', open);
+  $('.mobile-menu')?.setAttribute('aria-expanded', String(open));
+  syncNavigation();
+}
+function renderChrome() {
+  const current = route();
+  const closeNav = button('', () => { setNavigation(false); $('.mobile-menu')?.focus(); }, 'icon-button nav-close', 'close');
+  closeNav.setAttribute('aria-label', 'Close navigation');
+  $('#sidebar').replaceChildren(
+    closeNav,
+    el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('span', { class: 'brand-mark' }, el('span'), el('span'), el('span'), el('span')), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
+    el('div', { class: 'workspace-label' }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Personal workspace'), el('span', {}, 'A place to make progress'))),
+    el('div', { class: 'nav-label' }, 'WORKSPACE'),
+    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Agents', 'people', 'agents'), navItem('Workflows', 'layers', 'workflows'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
+    el('div', { class: 'sidebar-project-heading' }, el('div', { class: 'nav-label' }, 'YOUR DOMAINS'), el('span', {}, state.projects.length)),
+    el('nav', { class: 'project-nav', 'aria-label': 'Domains' }, state.projects.map((p) => el('a', { href: `#domain/${encodeURIComponent(p.id)}`, class: `project-nav-item ${['domain', 'backlog', 'lifecycles', 'guide'].includes(current.view) && current.id === p.id ? 'active' : ''}`, 'aria-current': ['domain', 'backlog', 'lifecycles', 'guide'].includes(current.view) && current.id === p.id ? 'page' : undefined }, projectMark(p, true), el('span', {}, p.name), (caseList(p.id).some((c) => c.status === 'review_ready') || domainRuns(p.id).some((run) => run.status === 'waiting_review')) && el('span', { class: 'project-notification', 'aria-label': 'Review waiting' })))),
+    el('div', { class: 'sidebar-bottom' }, el('div', { class: 'local-indicator' }, icon('lock', 15), 'Your local workspace'), el('p', {}, 'Prepared here. Decided by you.'), el('div', { class: 'sidebar-version' }, el('span', {}, 'REFERENCE APP'), el('span', {}, 'v0.1'))),
+  );
+  const titles = { backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
+  const mobile = button('', () => { setNavigation(!document.body.classList.contains('nav-open')); if (document.body.classList.contains('nav-open')) closeNav.focus(); }, 'icon-button mobile-menu', 'menu');
+  mobile.setAttribute('aria-label', 'Toggle navigation'); mobile.setAttribute('aria-controls', 'sidebar'); mobile.setAttribute('aria-expanded', String(document.body.classList.contains('nav-open')));
+  $('#topbar').replaceChildren(el('div', { class: 'breadcrumbs' }, mobile, el('span', { class: 'breadcrumb-root' }, 'Workspace'), icon('chevron', 13), el('span', {}, titles[current.view] || 'Portfolio')), el('div', { class: 'topbar-actions' }, el('span', { class: 'environment-tag' }, el('span', { class: 'connection-dot demo' }), state.mode === 'demo' ? 'DEMO WORKSPACE' : 'LOCAL WORKSPACE'), button('New work', () => openNewWork(['domain','backlog','lifecycles','guide'].includes(current.view) ? current.id : undefined), 'primary compact', 'plus')));
+  syncNavigation();
+}
+function workRow(c) {
+  const project = projectFor(c.projectId); const workflow = workflowFor(c.workflowId);
+  return el('a', { class: 'work-row', href: `#case/${encodeURIComponent(c.id)}` }, el('div', { class: 'work-row-icon' }, icon(workflow?.icon || 'code', 19)), el('div', { class: 'work-row-info' }, el('strong', {}, c.title), el('span', {}, project?.name || c.projectId, el('span', { class: 'dot-divider' }, '·'), workflow?.name || c.workflowId)), workStatus(c), el('time', { datetime: c.updatedAt, class: 'work-time' }, relativeTime(c.updatedAt)), icon('chevron', 17));
+}
+function projectCard(project) {
+  const cases = caseList(project.id); const reviews = cases.filter((c) => c.status === 'review_ready').length + domainRuns(project.id).filter((run) => run.status === 'waiting_review').length;
+  const ready = project.enabled !== false && (domainAgents(project.id).some((agent) => agent.state === 'active') || (hasPreparationRepository(project) && (project.executor === 'demo' || state.capabilities.codexAvailable)));
+  return el('a', { class: 'project-card', href: `#domain/${encodeURIComponent(project.id)}` }, el('div', { class: 'project-card-top' }, projectMark(project), tag(project.archetype || 'Domain')), el('h3', {}, project.name), el('p', { class: 'project-objective' }, project.objective), el('div', { class: 'project-card-work' }, el('span', {}, icon('work', 14), `${cases.length + domainRuns(project.id).length} work items`), reviews ? el('span', { class: 'review-count' }, `${reviews} to review`) : el('span', { class: 'muted' }, ready ? 'Ready when you are' : 'Setup needed')), el('div', { class: 'project-card-bottom' }, executorBadge(project), icon('arrow', 19)));
+}
+function renderPortfolio() {
+  const reviews = [...reviewCases(), ...workflowReviewRuns()]; const cases = caseList();
+  return el('div', { class: 'page portfolio-page' }, heading('THE BIG PICTURE', 'A home for work in progress.', 'Keep your Domains moving, with a clear intention and control over the next action.', button('Create Domain', openDomainSetup, 'primary', 'plus')),
+    el('div', { class: 'overview-stats' },
+      el('div', { class: 'stat' }, el('span', { class: 'stat-label' }, 'Domains in your orbit'), el('div', {}, el('strong', {}, String(state.projects.length).padStart(2, '0')), el('span', { class: 'stat-caption' }, 'different possibilities'))),
+      el('div', { class: 'stat' }, el('span', { class: 'stat-label' }, 'Work in motion'), el('div', {}, el('strong', {}, String(activeCases().length + workflowActiveRuns().length).padStart(2, '0')), el('span', { class: 'stat-caption' }, 'Agent work and release progress'))),
+      el('a', { class: 'stat stat-link', href: '#reviews' }, el('span', { class: 'stat-label' }, 'Your next decisions'), el('div', {}, el('strong', {}, String(reviews.length).padStart(2, '0')), el('span', { class: 'stat-caption' }, reviews.length ? 'ready for your review' : 'all clear for now'), icon('arrow', 20))),
+    ),
+    state.mode === 'demo' && el('div', { class: 'demo-banner' }, el('span', { class: 'demo-art', 'aria-hidden': 'true' }, icon('spark', 32)), el('div', {}, el('div', { class: 'eyebrow' }, 'A SMALL START, A REAL RESULT'), el('h2', {}, 'Take the workflow for a spin.'), el('p', {}, 'Prepare a sample change, inspect its diff, and review the test evidence. Deterministic output; no live model or cloud credentials.')), button('Try the demo', () => openNewWork(state.projects.find((p) => p.executor === 'demo')?.id, true), 'dark', 'arrow')),
+    sectionTitle('Your Domains', 'Different ambitions. One place to move them forward.', button('Create Domain', openDomainSetup, 'secondary compact', 'plus')),
+    el('div', { class: 'project-grid' }, state.projects.map(projectCard)),
+    el('section', { class: 'recent-section' }, sectionTitle('Recent work', 'From an intention to something you can inspect.', cases.length ? el('a', { class: 'text-link', href: '#work' }, 'View all work', icon('arrow', 16)) : null), el('div', { class: 'panel work-list' }, cases.length ? cases.slice(0, 5).map(workRow) : empty('A fresh page.', 'Create your first work item. Your agent will prepare a result for you to review.', button('Start something', () => openNewWork(), 'secondary', 'plus')))),
+  );
+}
+function roleCard(workflow, project) {
+  const runnable = workflow.runnable && project?.enabled !== false && hasPreparationRepository(project) && (project.executor === 'demo' || workflow.id === 'development');
+  const start = project && button('Start', () => openNewWork(project.id, false, workflow.id), 'quiet', 'arrow');
+  if (start) { start.disabled = !runnable; start.setAttribute('aria-label', `Start ${workflow.name.toLowerCase()} work`); }
+  return el('div', { class: 'role-card' }, el('span', { class: 'role-icon' }, icon(workflow.icon || 'layers', 21)), el('div', {}, el('h3', {}, workflow.role), el('p', {}, workflow.outcome)), start, !project && tag(workflow.runnable ? 'Preparation workflow' : 'Contract only', workflow.runnable ? 'green' : ''));
+}
+function renderProject(id) {
+  const domain = projectFor(id); if (!domain) return empty('Domain not found', 'This Domain is not part of the current workspace.', button('Back to portfolio', () => navigate('portfolio')));
+  const cases = caseList(id), agents = domainAgents(id), flows = domainFlows(id), runs = domainRuns(id);
+  const squads = state.squads.filter((item) => item.domainId === id);
+  const prepare = button('New preparation', () => openNewWork(id), 'secondary compact', 'plus'); prepare.disabled = !hasPreparationRepository(domain) || domain.enabled === false;
+  return el('div', { class: 'page domain-page' }, el('a', { class: 'back-link', href: '#portfolio' }, '← All Domains'), heading(domain.archetype || 'DOMAIN', domain.name, domain.description, el('div', { class: 'action-group' }, button('Create Agent', () => openAgentSetup(id), 'secondary', 'people'), button('Create workflow', () => openWorkflowSetup(id), 'primary', 'plus'))),
+    domainTabs(el, domain.id, 'domain'),
+    el('div', { class: 'project-intent panel' }, projectMark(domain), el('div', { class: 'intent-copy' }, el('div', { class: 'eyebrow' }, 'THE CURRENT OBJECTIVE'), el('h2', {}, domain.objective || 'Set an objective for this Domain.')), el('div', { class: 'domain-counts' }, el('span', {}, `${squads.length} Squads`), el('span', {}, `${agents.length} Agents`), el('span', {}, `${domain.resources?.length || 0} resources`))),
+    el('section', { class: 'domain-section' }, sectionTitle('Squads and Agents', 'One Domain. Clear assignments and permissions.', button('Create Squad', () => openSquadSetup(id), 'secondary compact', 'plus')), squads.length ? el('div', { class: 'squad-list' }, squads.map((squad) => el('div', { class: 'squad-label' }, icon('people', 17), el('strong', {}, squad.name), el('span', {}, `${agents.filter((agent) => agent.squadId === squad.id).length} Agents`)))) : el('p', { class: 'field-hint' }, 'Create a Squad before assigning an Agent.'), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Give the work a team.', 'Create a Squad, then configure an Agent from a reusable company role.', squads.length ? button('Create Agent', () => openAgentSetup(id), 'secondary', 'plus') : button('Create Squad', () => openSquadSetup(id), 'secondary', 'plus')))),
+    el('section', { class: 'domain-section' }, sectionTitle('Workflows', 'Automatic work and handoffs inside the plan you approve.'), flows.length ? el('div', { class: 'workflow-grid' }, flows.map(workflowCard)) : el('div', { class: 'panel' }, empty('Make a repeatable plan.', 'Set the steps, source scope, schedule and final review.', button('Create workflow', () => openWorkflowSetup(id), 'secondary', 'plus')))),
+    runs.length > 0 && el('section', { class: 'domain-section' }, sectionTitle('Workflow work', 'Results, blockers and recommendations stay with this Domain.'), el('div', { class: 'panel' }, runs.map(workflowRunRow))),
+    (state.recommendations || []).some((item) => item.domainId === id) && el('section', { class: 'domain-section' }, sectionTitle('Recommendations', 'Recorded proposals with their source evidence.'), el('div', { class: 'recommendation-grid' }, state.recommendations.filter((item) => item.domainId === id).map((item) => el('article', { class: 'panel result-panel' }, el('h3', {}, item.title || 'Research recommendation'), renderResultContent(item))))),
+    el('section', { class: 'domain-section' }, sectionTitle('Prepared repository work', 'Existing review, local application and release records are preserved.', prepare), el('div', { class: 'panel' }, cases.length ? cases.map(workRow) : empty('No repository preparation yet', hasPreparationRepository(domain) ? 'Prepare an isolated change and review the exact result.' : 'This Domain has no repository binding. Its Agents and research workflows can still be configured.'))),
+    hasPreparationRepository(domain) && el('section', { class: 'domain-section' }, sectionTitle('Preparation workflows', 'Existing bounded preparation adapters.'), el('div', { class: 'role-grid' }, state.workflows.filter((workflow) => domain.executor === 'demo' || workflow.id === 'development').map((workflow) => roleCard(workflow, domain)))),
+    el('section', { class: 'domain-section' }, sectionTitle('Bound resources', 'Resources are configured privately and granted explicitly to each Agent.'), el('div', { class: 'resource-list panel' }, domain.resources?.length ? domain.resources.map((resource) => el('div', { class: 'resource-row' }, icon(resource.kind === 'repository' ? 'github' : 'file', 18), el('div', {}, el('strong', {}, resource.name || resource.id), el('p', {}, labelFor(resource.kind))), tag(resource.enabled === false ? 'Disabled' : 'Configured'))) : el('p', { class: 'panel-empty' }, 'No resources are bound to this Domain yet.'))));
+}
+function renderWork() {
+  const node = el('div', { class: 'page' }, heading('THE WORKBENCH', 'All work', 'A record of what is being prepared, what needs a decision, and what you have reviewed.'));
+  const list = el('div', { class: 'panel work-list' });
+  const select = el('select', { class: 'filter-select', 'aria-label': 'Filter work by Domain' }, el('option', { value: '' }, 'All Domains'), state.projects.map((p) => el('option', { value: p.id }, p.name)));
+  select.value = state.workFilter.project;
+  const filter = el('div', { class: 'segmented-control', role: 'group', 'aria-label': 'Filter work by status' });
+  let selected = state.workFilter.status;
+  const update = () => {
+    state.workFilter = { project: select.value, status: selected };
+    const workflowItems = domainRuns(select.value).filter((run) => selected === 'all' || (selected === 'active' ? ['queued', 'running'].includes(run.status) : selected === 'review' ? run.status === 'waiting_review' : !['queued', 'running', 'waiting_review'].includes(run.status)));
+    const items = caseList(select.value).filter((c) => selected === 'all' || (selected === 'active' ? workInProgress(c) : selected === 'review' ? c.status === 'review_ready' : !workInProgress(c) && c.status !== 'review_ready'));
+    list.replaceChildren(...(items.length || workflowItems.length ? [...workflowItems.map(workflowRunRow), ...items.map(workRow)] : [empty('No work in this view', 'A new objective is a good place to start.', button('New work', () => openNewWork(select.value || undefined), 'secondary', 'plus'))]));
+    [...filter.children].forEach((b) => { b.classList.toggle('active', b.dataset.filter === selected); b.setAttribute('aria-pressed', String(b.dataset.filter === selected)); });
+  };
+  for (const [value, label] of [['all', 'All work'], ['active', 'In progress'], ['review', 'To review'], ['finished', 'Finished']]) filter.append(el('button', { type: 'button', 'data-filter': value, onclick: () => { selected = value; update(); } }, label));
+  select.addEventListener('change', update); update();
+  node.append(el('div', { class: 'work-toolbar' }, filter, select), list); return node;
+}
+function renderReviews() {
+  const cases = reviewCases();
+  return el('div', { class: 'page' }, heading('THE HUMAN HANDOFF', 'Your judgment belongs here.', 'Inspect the evidence, understand the impact, and decide what happens next.'),
+    el('div', { class: 'review-explainer' }, icon('shield', 23), el('div', {}, el('strong', {}, 'Accept the prepared result. Keep the final say.'), el('p', {}, 'Your decision is bound to this exact revision and evidence. Acceptance records a review milestone; merging, deployment, and publication remain separate actions.'))),
+    sectionTitle('Waiting for review', `${cases.length + workflowReviewRuns().length} prepared results`),
+    workflowReviewRuns().length > 0 && el('div', { class: 'panel workflow-review-list' }, workflowReviewRuns().map(workflowRunRow)),
+    cases.length ? el('div', { class: 'review-grid' }, cases.map((c) => el('a', { class: 'review-card panel', href: `#case/${encodeURIComponent(c.id)}` }, el('div', { class: 'review-card-top' }, projectMark(projectFor(c.projectId), true), el('span', {}, projectFor(c.projectId)?.name || c.projectId), statusBadge(c.status)), el('h2', {}, c.title), el('p', {}, c.summary || c.objective), el('div', { class: 'review-card-footer' }, el('span', {}, `Revision ${c.revision} · ${relativeTime(c.updatedAt)}`), el('span', { class: 'text-link' }, 'Open review', icon('arrow', 17)))))) : workflowReviewRuns().length ? null : el('div', { class: 'panel' }, empty('A clear inbox.', 'Prepared work will arrive here with a diff and validation evidence. You’ll decide when it is ready.', button('Explore your Domains', () => navigate('portfolio'), 'secondary', 'arrow'))),
+  );
+}
+function renderCapabilities() {
+  return el('div', { class: 'page' }, heading('THE CAPABILITY LIBRARY', 'Small roles. Clear boundaries.', 'Choose how an agent can help your Domains, and see where product-specific authority begins.'),
+    sectionTitle('Domain work', 'Roles that prepare artifacts in an isolated workspace. Every result returns for review.'), el('div', { class: 'role-grid capability-roles' }, state.workflows.map((w) => roleCard(w))),
+    el('div', { class: 'executor-panel panel' }, el('div', {}, el('h3', {}, 'Two ways to prepare work'), el('p', {}, 'Each Domain selects its executor through local configuration.')), el('div', {}, executorBadge({ executor: 'demo' }, true), el('p', {}, 'Fixed sample output with a real diff and deterministic tests. No live model.')), el('div', {}, executorBadge({ executor: 'codex' }, true), el('p', {}, `${state.capabilities.codexAvailable ? 'CLI detected.' : 'CLI not available.'} Requires local authentication and a configured repository.`))),
+    el('section', { class: 'product-section' }, sectionTitle('Inside the products', 'Separate product capabilities. These are contract examples, not runnable tools.', tag('CONTRACT ONLY')), el('div', { class: 'product-grid' }, state.productExamples.map((p) => el('article', { class: 'product-capability panel' }, el('div', { class: 'eyebrow' }, p.archetype), el('h3', {}, p.name), el('code', {}, p.id), el('p', {}, p.boundary), el('div', { class: 'product-boundary' }, icon('lock', 14), 'Application-owned authority')))), el('p', { class: 'scope-footnote' }, icon('shield', 16), 'A portfolio view does not grant access to household, traveler, or learner data. Product execution has its own identity, resources, and permissions.')),
+    state.limitations.length > 0 && el('details', { class: 'limitations panel' }, el('summary', {}, 'About this local reference application'), el('ul', {}, state.limitations.map((item) => el('li', {}, typeof item === 'string' ? item : item.message || JSON.stringify(item))))),
+  );
+}
+function renderStages(c) {
+  const stages = workflowFor(c.workflowId)?.stages || ['Intake', 'Prepare', 'Validate', 'Review'];
+  const index = ['review_ready', 'accepted', 'rework'].includes(c.status) ? stages.length - 1 : Number.isInteger(c.stage) ? Math.min(stages.length - 1, Math.max(0, c.stage)) : c.status === 'queued' ? 0 : ['preparing', 'running'].includes(c.status) ? 1 : c.status === 'validating' ? 2 : 0;
+  return el('ol', { class: 'stage-track', 'aria-label': 'Preparation stages' }, stages.map((s, i) => el('li', { class: i < index ? 'complete' : i === index ? 'current' : '', 'aria-current': i === index ? 'step' : undefined }, el('span', { class: 'stage-number' }, i < index ? icon('check', 14) : i + 1), el('span', {}, s))));
+}
+function renderChecks(evidence) {
+  const checks = evidence?.checks || [];
+  return el('section', { class: 'panel evidence-panel' }, sectionTitle('Validation evidence', 'Independent checks are distinguished from executor-reported results.'), checks.length ? el('div', { class: 'checks-list' }, checks.map((c) => el('div', { class: 'check-row' }, el('span', { class: `check-icon ${['passed', 'pass', 'success', 'ok'].includes(c.status) ? 'pass' : ['failed', 'fail', 'error'].includes(c.status) ? 'fail' : ''}` }, icon(['passed', 'pass', 'success', 'ok'].includes(c.status) ? 'check' : ['failed', 'fail', 'error'].includes(c.status) ? 'close' : 'clock', 16)), el('div', {}, el('div', { class: 'check-title' }, el('strong', {}, c.name), tag(c.independent ? 'Independent' : 'Executor reported', c.independent ? 'green' : '')), el('p', {}, c.detail || c.status)), el('span', { class: 'check-result' }, c.status)))) : el('p', { class: 'panel-empty' }, 'No validation evidence has been recorded yet.'));
+}
+function renderDiff(c) {
+  const evidence = c.evidence || {};
+  const download = button('Download patch', () => downloadPatch(c), 'secondary compact', 'download');
+  download.disabled = !evidence.diff;
+  const files = evidence.files || [];
+  return el('section', { class: 'panel diff-panel' }, sectionTitle('The prepared change', `${files.length} ${files.length === 1 ? 'file' : 'files'} · Compared with the captured base revision`, download),
+    files.length > 0 && el('div', { class: 'changed-files' }, files.map((f) => el('span', {}, icon('file', 14), typeof f === 'string' ? f : f.path || f.name || 'Changed file'))),
+    evidence.diff ? el('pre', { class: 'diff', tabindex: '0', 'aria-label': 'Prepared patch' }, el('code', {}, evidence.diff.split('\n').map((line) => el('span', { class: `diff-line ${line.startsWith('+++') || line.startsWith('---') ? 'diff-file' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-remove' : line.startsWith('@@') ? 'diff-hunk' : line.startsWith('diff ') || line.startsWith('index ') ? 'diff-meta' : ''}` }, line || ' ', '\n')))) : el('div', { class: 'panel-empty' }, ACTIVE.has(c.status) ? 'The diff will appear after preparation and validation.' : 'No patch was recorded for this work item.'),
+    evidence.baseCommit && el('div', { class: 'diff-base' }, 'BASE REVISION ', el('code', {}, evidence.baseCommit)),
+  );
+}
+function renderContext(c) {
+  const bundle = c.contextBundle;
+  if (!bundle?.files?.length) return null;
+  return el('section', { class: 'panel context-panel', 'aria-label': 'Attached context' },
+    sectionTitle('Attached context', `${bundle.files.length} ${bundle.files.length === 1 ? 'file' : 'files'} · ${formatBytes(bundle.totalBytes)} · Captured with this work`),
+    el('p', { class: 'context-explainer' }, c.executor === 'demo' ? 'These original files are kept with the work. The fixed demonstration does not interpret their contents.' : 'Original files supplied to the agent as reference material. Reading documents, images and other formats depends on the executor’s available tools.'),
+    el('ul', { class: 'context-files' }, bundle.files.map((file, index) => {
+      const download = button('Download', async () => {
+        download.disabled = true;
+        try { await downloadContext(c, file, index); }
+        finally { download.disabled = false; }
+      }, 'quiet compact', 'download');
+      download.setAttribute('aria-label', `Download ${file.path}`);
+      return el('li', { class: 'context-file' }, icon('file', 17), el('div', { class: 'context-file-info' }, el('span', { class: 'context-file-path' }, file.path), el('span', { class: 'context-file-size' }, formatBytes(file.size))), download);
+    })),
+    el('details', { class: 'context-receipt' }, el('summary', {}, 'Context fingerprint'), el('code', {}, bundle.digest)),
+  );
+}
+function renderApplication(c) {
+  if (c.workflowId !== 'development' || c.status !== 'accepted') return null;
+  const application = c.application;
+  const box = el('div', { class: 'application-decision', 'aria-label': 'Local patch application' });
+  if (application?.state === 'applied') {
+    box.append(el('div', { class: 'eyebrow' }, 'LOCAL APPLICATION RECEIPT'), el('h3', {}, 'Patch applied to repository.'), el('p', {}, 'The reviewed files were written as uncommitted local changes. No commit, push, merge, or deployment was performed.'));
+    if (application.appliedAt) box.append(el('time', { datetime: application.appliedAt }, new Date(application.appliedAt).toLocaleString()));
+    box.append(el('ul', { class: 'application-files' }, (application.files || []).map((file) => el('li', {}, el('code', {}, file)))), el('details', {}, el('summary', {}, 'Applied review fingerprint'), el('code', { class: 'digest' }, application.actionDigest)));
+  } else if (application) {
+    const applying = application.state === 'applying';
+    box.append(el('div', { class: 'eyebrow' }, applying ? 'APPLICATION IN PROGRESS' : 'INSPECTION REQUIRED'), el('h3', {}, applying ? 'Applying the reviewed patch…' : 'Application needs reconciliation.'), el('p', {}, applying ? 'A local write has started. Keep this work record open for its receipt. Home Lab will not start the action again.' : 'The local write did not finish with a confirmed receipt. Inspect the configured repository and this work record before taking further action. Home Lab will not automatically reapply the patch.'));
+  } else if (state.applyUnknown.has(c.id) && !state.pending.has(c.id)) {
+    box.append(el('h3', {}, 'Check the application status.'), el('p', {}, 'The response could not be confirmed. Refresh this work record before taking further action; the patch may already have been applied.'), button('Refresh work record', () => showCase(c.id), 'secondary', 'refresh'));
+  } else {
+    const pending = state.pending.has(c.id);
+    const apply = button(pending ? 'Applying patch…' : 'Apply patch to repository', () => submitApply(c), 'primary', 'code');
+    apply.disabled = pending || !c.evidence?.digest || c.decision?.actionDigest !== c.evidence.digest;
+    box.append(el('div', { class: 'eyebrow' }, 'OPTIONAL LOCAL ACTION'), el('h3', {}, 'Bring this change into your Domain.'), el('p', {}, `Writes the reviewed patch into ${projectFor(c.projectId)?.name || 'this Domain'}’s configured repository as uncommitted changes. Source files and the index must match the captured base revision. Keep other editing tools idle while applying.`), el('p', {}, 'This action does not commit, push, merge, deploy, publish, or send messages.'), apply);
+  }
+  if (state.applyErrors.has(c.id) && !application) box.append(el('p', { class: 'application-error', role: 'alert' }, state.applyErrors.get(c.id)));
+  return box;
+}
+function repositorySync(c) {
+  const feedback = el('div', { 'aria-live': 'polite' });
+  const inspect = button('Check local repository', async () => {
+    inspect.disabled = true;
+    feedback.textContent = 'Checking the local checkout against the merged change…';
+    try {
+      const result = await api('/api/cases/' + c.id + '/release/inspect', { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision }) });
+      const { state: status, reason, mode, localHead, remoteHead } = result.inspection;
+      feedback.replaceChildren(el('p', {}, reason));
+      if (status === 'ready') {
+        const sync = button('Synchronize local repository', () => submitRelease(c, 'sync', {
+          actionDigest: c.evidence.digest, localHead, remoteHead,
+        }), 'secondary compact');
+        feedback.append(el('p', {}, 'Update local main from ' + localHead.slice(0, 8) + ' to ' + remoteHead.slice(0, 8) +
+          (mode === 'adopt_applied' ? ' and track the identical files already applied here.' : ' by fast-forwarding the checkout.')), sync);
+      }
+    } catch (error) { feedback.textContent = error.message; }
+    finally { inspect.disabled = false; }
+  }, 'secondary compact');
+  inspect.disabled = state.pending.has(c.id) || state.releaseUnknown.has(c.id);
+  return el('section', { class: 'repository-sync' }, el('h3', {}, 'Local repository'),
+    el('p', {}, c.reconciliation ? 'Last synchronization · ' + labelFor(c.reconciliation.state) : 'The PR merged on GitHub. Local files are managed separately.'), inspect, feedback);
+}
+
+function renderRelease(c) {
+  if (c.workflowId !== 'development' || c.status !== 'accepted') return null;
+  const domain = projectFor(c.domainId || c.projectId); const binding = domain?.resources?.find((item) => item.id === c.repositoryBindingId && item.kind === 'repository'); const project = binding ? { ...domain, ...binding, id: domain.id } : domain; const release = c.release;
+  const panel = el('section', { class: 'panel release-panel', 'aria-label': 'GitHub release' });
+  const pending = state.pending.has(c.id); const unknown = state.releaseUnknown.has(c.id);
+  if (!release) {
+    panel.append(sectionTitle('From reviewed change to pull request', 'Commit the accepted patch in an isolated checkout, then follow its progress on GitHub.'));
+    if (!project?.release?.enabled || project.executor === 'demo') {
+      panel.append(el('div', { class: 'release-body' }, el('p', {}, project?.executor === 'demo' ? 'The demonstration does not create remote branches, pull requests or merges.' : 'Enable GitHub releases in this Domain’s private configuration to use this step.')));
+      return panel;
+    }
+    const repository = project.githubRepository; const baseBranch = project.release.baseBranch || 'main';
+    const selected = state.releaseMode.get(c.id) ?? (c.article ? 'draft' : 'auto');
+    const mode = el('select', { id: 'release-mode', disabled: pending || unknown, onchange: event => state.releaseMode.set(c.id, event.target.value) },
+      el('option', { value: 'draft', selected: selected === 'draft' }, 'Draft PR · manual merge'),
+      el('option', { value: 'manual', selected: selected === 'manual' }, 'Ready for review · manual merge'),
+      el('option', { value: 'auto', selected: selected === 'auto' }, 'Ready for review · merge when CI and GitHub requirements pass'));
+    const start = button(pending ? 'Starting release…' : 'Commit and open PR', () => submitRelease(c, '', { actionDigest: c.evidence.digest, draft: mode.value === 'draft', autoMerge: mode.value === 'auto' }), 'primary', 'github');
+    start.disabled = pending || unknown || !c.evidence?.digest || c.decision?.actionDigest !== c.evidence.digest;
+    panel.append(el('div', { class: 'release-body' },
+      el('p', {}, 'This action commits the reviewed patch, pushes a dedicated branch and opens a pull request in ', el('strong', {}, repository || 'the configured GitHub repository'), ' targeting ', el('code', {}, baseBranch), '. Your Domain’s local working files stay unchanged.'),
+      project.release.requiredChecks?.length > 0 && el('p', {}, 'Required checks · ' + project.release.requiredChecks.join(', ')),
+      setupField('Pull request and merge policy', mode, 'Home Lab tracks all three options. Mark a draft ready for review on GitHub. Manual merge leaves the final decision to you.'),
+      el('p', { class: 'release-scope' }, 'Automatic merge authorizes a squash merge after CI passes and GitHub requirements are satisfied. Merging may deploy the site. Accepting or applying the patch locally leaves this PR step pending.'),
+      unknown ? el('div', { class: 'release-notice', role: 'status' }, el('p', {}, 'The release response could not be confirmed. Refresh this record to find its receipt before taking further action. A branch or pull request may already exist.'), button('Refresh work record', () => showCase(c.id), 'secondary', 'refresh')) : start,
+      state.releaseErrors.has(c.id) && el('p', { class: 'release-error', role: 'alert' }, state.releaseErrors.get(c.id)),
+    ));
+    return panel;
+  }
+  panel.append(sectionTitle('GitHub release', `${release.repository} → ${release.baseBranch}`, workStatus(c)));
+  const observation = release.observation; const body = el('div', { class: 'release-body' });
+  if (safeUrl(release.pr?.url)) body.append(el('a', { class: 'release-pr-link', href: release.pr.url, target: '_blank', rel: 'noopener noreferrer' }, icon('github', 20), `Open pull request #${release.pr.number}`, icon('external', 15)));
+  const reason = release.reason || observation?.reason;
+  if (release.state === 'merged') body.append(repositorySync(c));
+  if (observation?.missingChecks?.length) body.append(el('p', {}, 'Waiting for · ' + observation.missingChecks.join(', ')));
+  if (reason) body.append(el('p', { class: ['blocked', 'reconciliation_required'].includes(release.state) ? 'release-notice' : '' }, reason));
+  if (release.state === 'reconciliation_required') body.append(el('p', { class: 'release-notice' }, 'A remote effect could not be confirmed. Inspect this record and GitHub before making further changes. Home Lab will not repeat the publish or merge action automatically.'));
+  if (release.state === 'paused') body.append(el('p', {}, 'Automatic observation and future merges are paused. An action already in flight may finish; pausing does not close the PR or undo a merge.'));
+  if (release.state === 'ready' && !release.autoMerge) body.append(el('p', {}, 'Automatic merge was not authorized for this release. Review the current result and merge on GitHub when ready.'));
+  body.append(el('dl', { class: 'release-meta' },
+    el('dt', {}, 'Branch'), el('dd', {}, el('code', {}, release.branch)),
+    release.commitSha && [el('dt', {}, 'Commit'), el('dd', {}, el('code', { title: release.commitSha }, release.commitSha))],
+    el('dt', {}, 'Automatic merge'), el('dd', {}, release.autoMerge ? 'Authorized when CI and GitHub requirements are satisfied' : 'Off — observe only'),
+    observation?.reviewDecision && [el('dt', {}, 'GitHub review'), el('dd', {}, observation.reviewDecision.replaceAll('_', ' ').toLowerCase())],
+    release.lastObservedAt && [el('dt', {}, 'Last observed'), el('dd', {}, el('time', { datetime: release.lastObservedAt }, new Date(release.lastObservedAt).toLocaleString()))],
+    release.nextPollAt && [el('dt', {}, 'Next observation'), el('dd', {}, el('time', { datetime: release.nextPollAt }, new Date(release.nextPollAt).toLocaleString()))],
+  ));
+  if (observation?.checks?.length) body.append(el('div', { class: 'release-checks' }, el('h3', {}, 'GitHub checks'), el('ul', {}, observation.checks.map((check) => {
+    const status = String(check.state || 'unknown').toLowerCase(); const passed = ['success', 'passed', 'pass'].includes(status); const failed = ['failure', 'failed', 'fail', 'error', 'cancelled', 'timed_out'].includes(status);
+    return el('li', {}, el('span', { class: `check-icon ${passed ? 'pass' : failed ? 'fail' : ''}` }, icon(passed ? 'check' : failed ? 'close' : 'clock', 15)), safeUrl(check.url) ? el('a', { href: check.url, target: '_blank', rel: 'noopener noreferrer' }, check.name, icon('external', 12)) : el('span', {}, check.name), el('span', { class: 'release-check-state' }, status.replaceAll('_', ' ')));
+  }))));
+  else body.append(el('p', { class: 'release-scope' }, observation ? 'No CI checks were reported in the latest observation. Home Lab does not treat an empty check list as success.' : 'GitHub checks will appear after the first observation.'));
+  if (release.pr && (RELEASE_ACTIVE.has(release.state) || release.state === 'paused')) {
+    const controls = el('div', { class: 'release-actions' });
+    if (release.state === 'paused') {
+      const resume = button('Resume observation', () => submitRelease(c, 'resume'), 'primary', 'refresh'); resume.disabled = pending || unknown; controls.append(resume);
+    } else {
+      const observe = button('Check PR now', () => submitRelease(c, 'observe'), 'secondary', 'refresh');
+      const pause = button('Pause observation', () => submitRelease(c, 'pause'), 'secondary');
+      observe.disabled = pause.disabled = pending || unknown || ['preparing', 'publishing', 'merging'].includes(release.state);
+      controls.append(observe, pause);
+    }
+    body.append(controls, el('p', { class: 'release-scope' }, 'The server follows this PR while running, even if this tab is closed. Pausing stops future observation and merge attempts after any action in flight finishes.'));
+  }
+  if (release.state === 'blocked' && !release.pr) body.append(el('p', { class: 'release-notice' }, 'No pull request was confirmed for this release. Inspect the reported condition and any retained release checkout. This record cannot restart publication; resolve the condition, then prepare and approve new work.'));
+  if (unknown) body.append(el('div', { class: 'release-notice', role: 'status' }, el('p', {}, 'The last command response could not be confirmed. Refresh to inspect the latest release state.'), button('Refresh work record', () => showCase(c.id), 'secondary', 'refresh')));
+  if (state.releaseErrors.has(c.id)) body.append(el('p', { class: 'release-error', role: 'alert' }, state.releaseErrors.get(c.id)));
+  body.append(el('details', { class: 'release-receipt' }, el('summary', {}, 'Approved patch fingerprint'), el('code', {}, release.actionDigest)));
+  panel.append(body); return panel;
+}
+function reviewBox(c) {
+  const box = el('section', { class: `panel decision-panel ${c.status === 'review_ready' ? 'decision-ready' : ''}` });
+  if (c.status === 'review_ready') {
+    const note = el('textarea', { id: 'review-note', rows: 4, maxlength: '2000', placeholder: 'What should stay? What needs another pass?', oninput: (event) => state.reviewNotes.set(c.id, event.target.value) });
+    note.value = state.reviewNotes.get(c.id) || '';
+    const accept = button('Accept prepared result', () => submitReview(c, 'accept'), 'primary', 'check');
+    const rework = button('Request rework', () => submitReview(c, 'rework'), 'secondary', 'refresh');
+    accept.disabled = rework.disabled = state.pending.has(c.id) || !c.evidence?.digest;
+    const failedCheck = c.evidence?.checks?.some((check) => check.independent && ['fail', 'failed', 'error'].includes(check.status));
+    if (failedCheck) { accept.disabled = true; accept.title = 'An independent check failed. Request rework before acceptance.'; }
+    box.append(el('div', { class: 'eyebrow' }, 'YOUR NEXT DECISION'), el('h2', {}, 'Ready for a closer look.'), el('p', {}, 'Review the complete patch and checks before accepting this prepared result.'), el('div', { class: 'review-impact' }, icon('shield', 19), el('p', {}, 'Acceptance records this revision as reviewed. Applying a Development patch to the repository is a separate local action.')), el('label', { for: 'review-note' }, 'Review note ', el('span', { class: 'optional' }, '(optional)')), note, el('div', { class: 'decision-buttons' }, accept, rework), el('p', { class: 'revision-label' }, `BOUND TO REVISION ${c.revision}`), c.evidence?.digest && el('code', { class: 'digest', title: c.evidence.digest }, c.evidence.digest));
+  } else if (c.status === 'accepted' || c.status === 'rework') {
+    box.append(el('span', { class: 'decision-success-icon' }, icon(c.status === 'accepted' ? 'check' : 'refresh', 24)), el('h2', {}, c.status === 'accepted' ? 'Prepared result accepted.' : 'Another pass requested.'), el('p', {}, c.status === 'accepted' ? 'The review milestone is complete. Acceptance itself records a decision without changing the source repository.' : 'Your feedback has been recorded. Rework is not automatically executed in this local reference application.'));
+    if (c.decision?.note) box.append(el('blockquote', {}, c.decision.note));
+    const application = renderApplication(c);
+    if (application) box.append(application);
+    box.append(button('Start new work', () => openNewWork(c.projectId), 'secondary', 'plus'));
+  } else if (ACTIVE.has(c.status)) {
+    const cancel = button('Cancel preparation', () => cancelCase(c), 'secondary'); cancel.disabled = state.pending.has(c.id);
+    box.append(el('span', { class: 'preparing-icon' }, icon('pulse', 26)), el('h2', {}, 'A little work in motion.'), el('p', {}, 'Your objective is being prepared in an isolated checkout. The result will return here for your review.'), el('div', { class: 'live-progress' }, el('span', { class: 'spinner small' }), STATUS[c.status]), cancel);
+  } else {
+    box.append(el('h2', {}, c.status === 'failed' ? 'Preparation needs attention.' : c.status === 'interrupted' ? 'Preparation was interrupted.' : 'Preparation canceled.'), el('p', {}, c.status === 'interrupted' ? 'The process stopped before a complete result was recorded. Inspect the available evidence before starting new work.' : c.status === 'failed' ? 'Inspect the recorded error and available evidence. Work is not automatically retried.' : 'The work record and any available evidence are kept for inspection.'), button('Start new work', () => openNewWork(c.projectId), 'secondary', 'plus'));
+  }
+  return box;
+}
+function renderCase(c) {
+  const p = projectFor(c.projectId); const evidence = c.evidence || {}; const issue = c.issue || c.sourceIssue;
+  return el('div', { class: 'page detail-page' }, el('a', { class: 'back-link', href: '#work' }, '← All work'), heading(`${p?.name || c.projectId} / ${workflowFor(c.workflowId)?.name || c.workflowId}`, c.title, null, workStatus(c)),
+    el('div', { class: 'case-meta' }, executorBadge({ executor: c.executor }), el('span', {}, `Revision ${c.revision}`), el('span', {}, `Updated ${relativeTime(c.updatedAt)}`)), renderStages(c),
+    el('div', { class: 'detail-columns' }, el('div', { class: 'detail-content' },
+      el('section', { class: 'panel objective-panel' }, el('div', { class: 'eyebrow' }, 'THE INTENTION'), el('p', { class: 'objective-text' }, c.objective),
+        issue && el('details', { class: 'source-snapshot' }, el('summary', {}, icon('github', 16), `Source snapshot · #${issue.number} ${issue.title || ''}`), el('p', {}, issue.body || 'No description supplied.'), el('span', { class: 'muted' }, issue.source === 'synthetic' ? 'Synthetic demonstration issue' : 'Captured GitHub issue'), safeUrl(issue.url) && el('a', { href: issue.url, target: '_blank', rel: 'noopener noreferrer', class: 'text-link' }, 'Open source issue', icon('external', 14))),
+        (evidence.summary || c.summary) && el('div', { class: 'result-summary' }, el('div', { class: 'eyebrow' }, 'PREPARATION SUMMARY'), el('p', {}, evidence.summary || c.summary))),
+      workHistory('case', c.id), articleProgress(c), renderContext(c),
+      c.executor === 'demo' && el('div', { class: 'inline-note' }, icon('spark', 18), el('p', {}, 'This is deterministic demonstration output, prepared from a sample fixture. It was not generated by a live model.')),
+      c.error && errorPanel({ message: typeof c.error === 'string' ? c.error : c.error.message || JSON.stringify(c.error) }),
+      renderRelease(c), renderChecks(evidence), renderDiff(c),
+      el('section', { class: 'panel activity-panel' }, sectionTitle('Work record', 'A concise history of preparation and decisions.'), c.events?.length ? el('ol', { class: 'activity-list' }, c.events.map((event) => el('li', {}, el('span', { class: 'activity-dot' }), el('div', {}, el('p', {}, event.message), el('time', { datetime: event.at }, new Date(event.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })))))) : el('p', { class: 'panel-empty' }, 'No events recorded yet.')),
+    ), el('aside', { class: 'detail-aside' }, reviewBox(c),
+      el('div', { class: 'evidence-receipt' }, el('h3', {}, 'A bounded preparation'), el('p', {}, 'The executor prepares work in a copy of committed source. Local application and GitHub release are separate actions using the exact accepted patch.'), evidence.checkoutPath && el('details', {}, el('summary', {}, 'Prepared checkout'), el('code', {}, evidence.checkoutPath))),
+    )),
+  );
+}
+function safeUrl(url) { try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'http:'; } catch { return false; } }
+async function showCase(id, quiet = false) {
+  const request = ++state.detailRequest;
+  if (!quiet) $('#main').replaceChildren(el('div', { class: 'loading-state', role: 'status' }, el('span', { class: 'spinner' }), 'Opening the work record…'));
+  try {
+    const data = await api(`/api/cases/${encodeURIComponent(id)}`); const c = data.case || data;
+    if (request !== state.detailRequest || route().view !== 'case' || route().id !== id) return;
+    if (!state.pending.has(id)) state.applyUnknown.delete(id);
+    if (!state.pending.has(id)) state.releaseUnknown.delete(id);
+    if (!quiet || JSON.stringify(state.detail) !== JSON.stringify(c)) { state.detail = c; $('#main').replaceChildren(renderCase(c)); }
+  } catch (error) { if (request === state.detailRequest) { if (quiet) toast(error.message, true); else $('#main').replaceChildren(el('div', { class: 'page' }, errorPanel(error, () => showCase(id)))); } }
+}
+function render() {
+  renderChrome(); const current = route();
+  if (current.view === 'case') { showCase(current.id); return; }
+  state.detailRequest++; state.detail = null;
+  if (['backlog', 'lifecycles', 'guide'].includes(current.view) && projectFor(current.id)) {
+    const page = workspacePage({ el, button, state, api, heading, navigate, setupShell, setupField, empty, labelFor, dataNotice,
+      fileBase64, toast, errorPanel, reloadWorkspace, openWritingBrief, inspectAgent }, projectFor(current.id), current.view);
+    $('#main').replaceChildren(page);
+    return;
+  }
+  const views = { portfolio: renderPortfolio, domain: () => renderProject(current.id), agents: renderAgents, workflows: renderDomainWorkflows, runtimes: renderRuntimes, run: () => renderWorkflowRun(current.id), work: renderWork, reviews: renderReviews, capabilities: renderCapabilities };
+  $('#main').replaceChildren((views[current.view] || renderPortfolio)());
+}
+async function refresh() {
+  const runningAgents = state.agents.some((agent) => ['provisioning', 'verifying'].includes(agent.state || agent.status));
+  const active = activeCases().length || workflowActiveRuns().length || runningAgents || state.cases.some((item) => item.application?.state === 'applying') || state.detail?.application?.state === 'applying';
+  if (!state.loaded || state.polling || document.hidden || (!active && Date.now() - (state.lastRefresh || 0) < 15000)) return;
+  state.polling = true; state.lastRefresh = Date.now();
+  try {
+    const snapshot = () => JSON.stringify([state.cases, state.agents, state.workflowRuns, state.domainWorkflows, state.recommendations, state.workflowEngine, state.executionCapacity, state.projects, state.squads, state.roleTemplates, state.schedules, state.publications]);
+    const before = snapshot();
+    await reloadWorkspace();
+    const changed = before !== snapshot();
+    const hub = $('.work-hub');
+    if (hub && !document.querySelector('dialog[open]')) await hub.checkChanges(changed);
+    if (changed) {
+      renderChrome();
+      if (hub) return;
+      if (route().view === 'case') await showCase(route().id, true);
+      else if (!$('#new-work-dialog').open && !$('#setup-dialog').open && !state.pending.size) render();
+    }
+  } catch (error) { toast(`Progress refresh failed: ${error.message}`, true); }
+  finally { state.polling = false; }
+}
+async function submitReview(c, choice) {
+  if (state.pending.has(c.id)) return;
+  state.pending.add(c.id); const note = state.reviewNotes.get(c.id) || ''; $('#main').replaceChildren(renderCase(c));
+  try {
+    await api(`/api/cases/${encodeURIComponent(c.id)}/review`, { method: 'POST', body: JSON.stringify({ choice, expectedRevision: c.revision, actionDigest: c.evidence.digest, note }) });
+    const result = await api('/api/cases'); state.cases = result.cases; state.reviewNotes.delete(c.id);
+    toast(choice === 'accept' ? 'Prepared result accepted. No merge or publication performed.' : 'Rework requested. Your feedback is recorded.');
+  } catch (error) { toast(error.status === 409 ? `The review has changed. Inspect the latest evidence before deciding. ${error.message}` : error.message, true); }
+  finally { state.pending.delete(c.id); state.detail = null; renderChrome(); if (route().view === 'case' && route().id === c.id) await showCase(c.id, true); }
+}
+async function submitApply(c) {
+  if (state.pending.has(c.id) || state.applyUnknown.has(c.id) || c.application) return;
+  let latest = c;
+  state.pending.add(c.id); state.applyUnknown.add(c.id); state.applyErrors.delete(c.id); $('#main').replaceChildren(renderCase(c));
+  try {
+    const result = await api(`/api/cases/${encodeURIComponent(c.id)}/apply`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision, actionDigest: c.evidence.digest }) });
+    latest = result.case; state.applyUnknown.delete(c.id);
+    state.cases = state.cases.map((record) => record.id === c.id ? result.case : record);
+    if (result.case.application?.state === 'applied') toast('Patch applied as uncommitted local changes.');
+  } catch (error) {
+    state.applyErrors.set(c.id, error.message);
+    toast(error.message, true);
+  } finally {
+    state.pending.delete(c.id); state.detail = null; renderChrome();
+    if (route().view === 'case' && route().id === c.id) { $('#main').replaceChildren(renderCase(latest)); await showCase(c.id, true); }
+  }
+}
+async function submitRelease(c, action = '', payload = {}) {
+  if (state.pending.has(c.id) || state.releaseUnknown.has(c.id) || (!action && c.release)) return;
+  let latest = c;
+  state.pending.add(c.id); state.releaseErrors.delete(c.id); $('#main').replaceChildren(renderCase(c));
+  try {
+    const result = await api(`/api/cases/${encodeURIComponent(c.id)}/release${action ? `/${action}` : ''}`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision, ...payload }) });
+    latest = result.case;
+    state.cases = state.cases.map((record) => record.id === c.id ? result.case : record);
+    toast(action === 'sync' ? 'Local synchronization · ' + labelFor(latest.reconciliation?.state) : action === 'pause' ? 'Observation paused after any action in flight.' : action === 'resume' ? 'PR observation resumed.' : action === 'observe' ? 'PR progress refreshed.' : 'Release started. Follow its progress in this work record.');
+  } catch (error) {
+    if (!error.status || error.status >= 500) state.releaseUnknown.add(c.id);
+    state.releaseErrors.set(c.id, error.status === 409 ? `The work or release state changed. Inspect the latest record. ${error.message}` : error.message);
+    toast(state.releaseErrors.get(c.id), true);
+  } finally {
+    state.pending.delete(c.id); state.detail = null; renderChrome();
+    if (route().view === 'case' && route().id === c.id) { $('#main').replaceChildren(renderCase(latest)); await showCase(c.id, true); }
+  }
+}
+async function cancelCase(c) {
+  if (state.pending.has(c.id)) return; state.pending.add(c.id); $('#main').replaceChildren(renderCase(c));
+  try { await api(`/api/cases/${encodeURIComponent(c.id)}/cancel`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision }) }); const result = await api('/api/cases'); state.cases = result.cases; toast('Preparation canceled. The work record is preserved.'); }
+  catch (error) { toast(error.message, true); }
+  finally { state.pending.delete(c.id); state.detail = null; renderChrome(); if (route().view === 'case' && route().id === c.id) await showCase(c.id, true); }
+}
+async function downloadPatch(c) {
+  try { const text = await api(`/api/cases/${encodeURIComponent(c.id)}/patch`, { text: true }); const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); const link = el('a', { href: url, download: `${c.id}.patch` }); document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+  catch (error) { toast(error.message, true); }
+}
+async function downloadContext(c, file, index) {
+  try {
+    const blob = await api(`/api/cases/${encodeURIComponent(c.id)}/context/${index}`, { blob: true });
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+    const link = el('a', { href: url, download: file.path.split('/').pop() || 'context-file' });
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (error) { toast(error.message, true); }
+}
+async function openNewWork(projectId, demo = false, workflowId = 'development') {
+  const dialog = $('#new-work-dialog');
+  const projectSelect = el('select', { id: 'new-project', required: true }, state.projects.map((p) => el('option', { value: p.id, disabled: p.enabled === false || !hasPreparationRepository(p) }, `${p.name}${hasPreparationRepository(p) ? '' : ' · no repository'}`)));
+  projectSelect.value = projectId || state.projects.find((p) => p.enabled !== false && hasPreparationRepository(p))?.id || '';
+  const repositorySelect = el('select', { id: 'new-repository', required: true });
+  const workflowSelect = el('select', { id: 'new-workflow', required: true }, state.workflows.map((w) => el('option', { value: w.id, disabled: !w.runnable }, w.name)));
+  workflowSelect.value = workflowId;
+  const issueSelect = el('select', { id: 'new-issue' }, el('option', { value: '' }, 'Describe your own work'));
+  const title = el('input', { id: 'new-title', type: 'text', required: true, maxlength: '200', placeholder: 'Give this work a clear name', autocomplete: 'off' });
+  const objective = el('textarea', { id: 'new-objective', required: true, rows: 5, maxlength: '8000', placeholder: 'Describe the outcome, useful context, and how you’ll know it is ready.' });
+  const executor = el('div', { class: 'form-executor' });
+  const issueHint = el('div', { class: 'field-hint' });
+  const formError = el('div', { class: 'form-error', role: 'alert', hidden: true });
+  const submit = el('button', { type: 'submit', class: 'button primary' }, 'Prepare work', icon('arrow', 17));
+  const cancel = button('Cancel', () => dialog.close());
+  const close = button('', () => dialog.close(), 'icon-button', 'close'); close.setAttribute('aria-label', 'Close new work');
+  let issues = [], issueRequest = 0, busy = false, pendingKey, pendingPayload;
+  const contextLimits = state.contextLimits || CONTEXT_LIMITS;
+  const attachments = new Map(), encodedFiles = new WeakMap();
+  const fileInput = el('input', { type: 'file', multiple: true, hidden: true, 'aria-label': 'Choose context files' });
+  const folderInput = el('input', { type: 'file', multiple: true, webkitdirectory: true, hidden: true, 'aria-label': 'Choose a context folder' });
+  const addFiles = button('Add files', () => fileInput.click(), 'secondary compact', 'plus');
+  const addFolder = button('Add folder', () => folderInput.click(), 'secondary compact', 'layers');
+  const attachmentList = el('ul', { class: 'context-files selected-context', 'aria-label': 'Selected context files', hidden: true });
+  const attachmentSummary = el('p', { class: 'context-selection-summary', role: 'status', 'aria-live': 'polite' });
+  const attachmentNotice = el('p', { class: 'field-hint', role: 'status', hidden: true });
+  const attachmentError = el('p', { class: 'form-error context-error', role: 'alert', hidden: true });
+  const uploadLabel = el('p', { role: 'status', 'aria-live': 'polite' });
+  const uploadProgress = el('progress', { max: 100, 'aria-label': 'Context upload progress' });
+  const uploadStatus = el('div', { class: 'context-upload-status', hidden: true }, uploadLabel, uploadProgress);
+  const clearFiles = button('Remove all', () => { attachments.clear(); attachmentError.hidden = true; attachmentNotice.hidden = true; renderAttachments(); addFiles.focus(); }, 'quiet compact');
+  function renderAttachments() {
+    const items = [...attachments.values()];
+    const bytes = items.reduce((total, item) => total + item.file.size, 0);
+    attachmentSummary.textContent = items.length ? `${items.length} ${items.length === 1 ? 'file' : 'files'} selected · ${formatBytes(bytes)}` : 'No files attached yet.';
+    attachmentList.hidden = clearFiles.hidden = items.length === 0;
+    attachmentList.replaceChildren(...items.map((item, index) => {
+      const remove = button('', () => {
+        attachments.delete(item.path.toLowerCase()); attachmentError.hidden = true; renderAttachments();
+        const remaining = attachmentList.querySelectorAll('button'); (remaining[Math.min(index, remaining.length - 1)] || addFiles).focus();
+      }, 'icon-button', 'close');
+      remove.setAttribute('aria-label', `Remove ${item.path}`);
+      return el('li', { class: 'context-file' }, icon('file', 17), el('div', { class: 'context-file-info' }, el('span', { class: 'context-file-path' }, item.path), el('span', { class: 'context-file-size' }, formatBytes(item.file.size))), remove);
+    }));
+  }
+  function selectContext(input, folder) {
+    attachmentError.hidden = true; attachmentNotice.hidden = true;
+    const proposed = new Map(attachments);
+    let skipped = 0;
+    try {
+      for (const file of input.files) {
+        const path = file.webkitRelativePath || file.name;
+        const segments = path.split('/');
+        const excluded = segments.some((segment) => contextLimits.excludedDirectories.includes(segment.toLowerCase()) || contextLimits.excludedNames.includes(segment.toLowerCase()) || segment.toLowerCase().startsWith('.env.'));
+        if (excluded && folder) { skipped++; continue; }
+        if (excluded) throw new Error(`${path} is excluded from work context. Choose a file without credentials or runtime configuration.`);
+        if (file.size > contextLimits.maxFileBytes) throw new Error(`${path} is too large. Each context file can be at most ${formatBytes(contextLimits.maxFileBytes)}.`);
+        const key = path.toLowerCase();
+        if (proposed.has(key)) throw new Error(`${path} is already selected, or differs only in letter case. Remove the existing entry before replacing it.`);
+        proposed.set(key, { path, file });
+        if (proposed.size > contextLimits.maxFiles) throw new Error(`Choose at most ${contextLimits.maxFiles} files. None of this selection was added.`);
+      }
+      const total = [...proposed.values()].reduce((sum, item) => sum + item.file.size, 0);
+      if (total > contextLimits.maxTotalBytes) throw new Error(`The selected files exceed ${formatBytes(contextLimits.maxTotalBytes)} in total. None of this selection was added.`);
+      attachments.clear(); for (const [key, item] of proposed) attachments.set(key, item);
+      renderAttachments();
+    } catch (error) { attachmentError.textContent = error.message; attachmentError.hidden = false; }
+    finally {
+      input.value = '';
+      if (skipped) { attachmentNotice.textContent = `Skipped ${skipped} ${skipped === 1 ? 'file' : 'files'} from excluded configuration, repository metadata or dependency folders.`; attachmentNotice.hidden = false; }
+    }
+  }
+  fileInput.addEventListener('change', () => selectContext(fileInput, false));
+  folderInput.addEventListener('change', () => selectContext(folderInput, true));
+  const contextPicker = el('fieldset', { class: 'context-picker', 'aria-describedby': 'context-hint context-limits' },
+    el('legend', {}, 'Files and folders ', el('span', { class: 'optional' }, '(optional)')),
+    el('p', { id: 'context-hint', class: 'context-picker-description' }, 'Add reference documents, images, source files or a folder for this work. Folder paths are preserved; empty folders are not included.'),
+    el('div', { class: 'context-picker-actions' }, addFiles, addFolder, clearFiles), fileInput, folderInput,
+    el('p', { id: 'context-limits', class: 'field-hint' }, `Up to ${contextLimits.maxFiles} files · ${formatBytes(contextLimits.maxFileBytes)} each · ${formatBytes(contextLimits.maxTotalBytes)} total. Folder selection skips .git, dependencies and known credential/configuration files. Review the list before sending.`),
+    attachmentSummary, attachmentList, attachmentNotice, attachmentError,
+  );
+  renderAttachments();
+  const updateSubmit = () => {
+    const p = projectFor(projectSelect.value);
+    submit.disabled = busy || !p || p.enabled === false || !hasPreparationRepository(p) || (repositoryBindings(p).length > 0 && !repositorySelect.value) || !workflowFor(workflowSelect.value)?.runnable || (p.executor !== 'demo' && (!state.capabilities.codexAvailable || workflowSelect.value !== 'development'));
+  };
+  const updateDomain = () => {
+    const p = projectFor(projectSelect.value); const bindings = repositoryBindings(p);
+    repositorySelect.replaceChildren(el('option', { value: '' }, bindings.length ? 'Choose a repository' : 'No repository bound'), ...bindings.map((binding) => el('option', { value: binding.id }, binding.name || binding.githubRepository || binding.id)));
+    if (bindings.length === 1) repositorySelect.value = bindings[0].id;
+    for (const option of workflowSelect.options) option.disabled = !workflowFor(option.value)?.runnable || (p?.executor !== 'demo' && option.value !== 'development');
+    if (p?.executor !== 'demo') workflowSelect.value = 'development';
+    loadIssues();
+  };
+  const fillIssue = () => {
+    const issue = issues.find((i) => String(i.number) === issueSelect.value);
+    if (issue) { title.value = issue.title; objective.value = issue.body || issue.title; }
+  };
+  issueSelect.addEventListener('change', fillIssue);
+  async function loadIssues() {
+    const request = ++issueRequest; const p = projectFor(projectSelect.value);
+    const bound = Boolean(p && hasPreparationRepository(p) && (repositorySelect.value || !repositoryBindings(p).length));
+    const ready = bound && p?.enabled !== false && (p?.executor === 'demo' || state.capabilities.codexAvailable);
+    updateSubmit();
+    executor.replaceChildren(executorBadge(p, true), el('p', {}, !bound ? 'Choose a configured repository for Development preparation. Repository-free work uses Domain Agent workflows.' : p?.executor === 'demo' ? 'Fixed sample output and real validation. Attached files are kept, but the demo does not interpret their contents.' : ready ? 'Codex prepares Development work using the selected repository and your attached context. Use Domain Agent workflows for other roles.' : 'The Codex CLI is not available. Complete local executor setup before preparing work.'));
+    issueSelect.disabled = true; issues = []; issueSelect.replaceChildren(el('option', { value: '' }, 'Describe your own work')); issueHint.textContent = 'Loading available issues…';
+    if (!bound) { issueHint.textContent = 'Choose a repository to load its issues.'; return; }
+    try { const result = await api(`/api/domains/${encodeURIComponent(projectSelect.value)}/issues${repositorySelect.value ? `?repositoryBindingId=${encodeURIComponent(repositorySelect.value)}` : ''}`); if (request !== issueRequest) return; issues = result.issues; issueSelect.append(...issues.map((i) => el('option', { value: String(i.number) }, `#${i.number} ${i.title}`))); issueHint.textContent = p?.executor === 'demo' ? 'Synthetic sample issues. Selecting one captures its current content.' : issues.length ? 'Read-only issue intake. The current issue content is captured with this work.' : 'No open issues available. You can describe your own work.'; if (demo && issues.length) { issueSelect.value = String(issues[0].number); fillIssue(); demo = false; } }
+    catch (error) { if (request === issueRequest) issueHint.textContent = `Issue intake unavailable: ${error.message} You can still describe your own work.`; }
+    finally { if (request === issueRequest) issueSelect.disabled = busy; }
+  }
+  projectSelect.addEventListener('change', updateDomain);
+  repositorySelect.addEventListener('change', loadIssues);
+  workflowSelect.addEventListener('change', updateSubmit);
+  const field = (label, id, control, hint) => el('div', { class: 'form-field' }, el('label', { for: id }, label), control, hint);
+  const form = el('form', { class: 'new-work-form', onsubmit: async (event) => {
+    event.preventDefault(); if (busy) return;
+    const payload = { domainId: projectSelect.value, ...(repositorySelect.value ? { repositoryBindingId: repositorySelect.value } : {}), workflowId: workflowSelect.value, title: title.value.trim(), objective: objective.value.trim() };
+    if (!payload.title || !payload.objective) { formError.hidden = false; formError.textContent = 'Add a title and an objective to prepare work.'; return; }
+    const issue = issues.find((i) => String(i.number) === issueSelect.value); if (issue) payload.issue = issue;
+    busy = true; form.setAttribute('aria-busy', 'true'); formError.hidden = true; [...form.elements].forEach((node) => { node.disabled = true; }); close.disabled = true; submit.replaceChildren(el('span', { class: 'spinner small' }), 'Preparing context…');
+    uploadStatus.hidden = false; uploadProgress.removeAttribute('value'); uploadLabel.textContent = 'Preparing the work request…';
+    try {
+      const selected = [...attachments.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      if (selected.length) {
+        payload.attachments = [];
+        for (const [index, item] of selected.entries()) {
+          uploadLabel.textContent = `Reading context file ${index + 1} of ${selected.length}: ${item.path}`;
+          if (!encodedFiles.has(item.file)) encodedFiles.set(item.file, await fileBase64(item.file));
+          payload.attachments.push({ path: item.path, contentBase64: encodedFiles.get(item.file) });
+        }
+      }
+      const serialized = JSON.stringify(payload); if (pendingPayload !== serialized) { pendingPayload = serialized; pendingKey = crypto.randomUUID(); }
+      submit.replaceChildren(el('span', { class: 'spinner small' }), 'Uploading work…');
+      uploadLabel.textContent = 'Uploading the work request…'; uploadProgress.value = 0;
+      const result = await uploadCase(serialized, pendingKey, (percent) => {
+        if (percent === null) uploadProgress.removeAttribute('value'); else uploadProgress.value = percent;
+        uploadLabel.textContent = percent === 100 ? 'Upload complete. Saving the work record…' : percent === null ? 'Uploading the work request…' : `Uploading the work request… ${percent}%`;
+      });
+      const cases = await api('/api/cases'); state.cases = cases.cases; dialog.close(); toast(result.duplicate ? 'Opened the existing work item.' : 'Work created. Preparation is underway.'); navigate('case', result.case.id); if (route().view === 'case' && route().id === result.case.id) render();
+    } catch (error) { formError.hidden = false; formError.textContent = error.message; }
+    finally { busy = false; form.setAttribute('aria-busy', 'false'); [...form.elements].forEach((node) => { node.disabled = false; }); close.disabled = false; uploadStatus.hidden = true; submit.replaceChildren('Prepare work', icon('arrow', 17)); updateSubmit(); }
+  } },
+  el('div', { class: 'dialog-top' }, el('div', {}, el('div', { class: 'eyebrow' }, 'FROM INTENTION TO ACTION'), el('h2', { id: 'new-work-title' }, 'What shall we work on?')), close),
+  el('p', { class: 'dialog-description' }, 'Set a clear objective. An agent prepares the result; you decide whether it is ready.'),
+  el('div', { class: 'form-row' }, field('Domain', 'new-project', projectSelect), field('Kind of work', 'new-workflow', workflowSelect)),
+  field('Repository', 'new-repository', repositorySelect, el('p', { class: 'field-hint' }, 'Preparation uses only this explicitly selected repository binding.')),
+  field('Start from an issue (optional)', 'new-issue', issueSelect, issueHint),
+  field('Work title', 'new-title', title), field('The objective', 'new-objective', objective), contextPicker, executor, uploadStatus, formError,
+  el('div', { class: 'dialog-footer' }, el('span', {}, icon('shield', 15), 'Prepared in isolation. Reviewed by you.'), el('div', {}, cancel, submit)),
+  );
+  dialog.replaceChildren(form); if (!dialog.open) dialog.showModal(); updateDomain();
+}
+
+async function boot() {
+  try {
+    const response = await fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' });
+    if (!response.ok) throw new Error('The local session could not be opened. Check that the Home Lab server is running.');
+    state.token = (await response.json()).token;
+    await reloadWorkspace(); render();
+  } catch (error) { $('#main').replaceChildren(el('div', { class: 'page' }, heading('HOME LAB', 'Let’s get connected.', 'This workspace connects to your local Home Lab server.'), errorPanel(error, boot))); }
+}
+window.addEventListener('hashchange', () => { setNavigation(false); if (state.loaded) { render(); $('#main').focus({ preventScroll: true }); window.scrollTo(0, 0); } });
+window.matchMedia('(max-width: 740px)').addEventListener('change', syncNavigation);
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && document.body.classList.contains('nav-open')) { setNavigation(false); $('.mobile-menu')?.focus(); } });
+$('.skip-link').addEventListener('click', (event) => { event.preventDefault(); $('#main').focus(); });
+$('#new-work-dialog').addEventListener('click', (event) => { if (event.target === event.currentTarget && $('#new-work-dialog form')?.getAttribute('aria-busy') !== 'true') event.currentTarget.close(); });
+$('#new-work-dialog').addEventListener('cancel', (event) => { if ($('#new-work-dialog form')?.getAttribute('aria-busy') === 'true') event.preventDefault(); });
+$('#new-work-dialog').addEventListener('close', () => { if (state.loaded && route().view !== 'case') render(); });
+$('#setup-dialog').addEventListener('click', (event) => { if (event.target === event.currentTarget && event.currentTarget.getAttribute('aria-busy') !== 'true') event.currentTarget.close(); });
+$('#setup-dialog').addEventListener('cancel', (event) => { if (event.currentTarget.getAttribute('aria-busy') === 'true') event.preventDefault(); });
+$('#setup-dialog').addEventListener('close', async event => {
+  if (!state.loaded || event.currentTarget.open) return;
+  if (event.currentTarget.returnValue === 'workspace-ready') {
+    renderChrome();
+    return;
+  }
+  try {
+    const hub = $('.work-hub');
+    if (hub && !event.currentTarget.querySelector('form')) {
+      await hub.checkChanges();
+      return;
+    }
+    await reloadWorkspace();
+    if (route().view !== 'case') render();
+  } catch (error) { toast(error.message, true); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(refresh, 3000);
+boot();

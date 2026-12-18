@@ -1,0 +1,340 @@
+# Home Lab
+
+This [WorkChoir](../../README.md) example supplies the UI, demonstration catalogue and launcher. Run commands from the WorkChoir repository root. See [the platform guide](../../docs/platform.md) to use the same API with a different interface.
+
+Home Lab is a local workspace for **Domains**, **Squads**, named **Agents**, and reviewed repository work. A Domain may bind several repositories or none. The original `projects` configuration, Case IDs, review receipts and GitHub release observations remain supported.
+
+The delivered Domain workflow slice provides guided setup, reusable company role templates, editable permissions and sequence previews, immutable handoffs, and an optional weekly schedule ending in owner review. Guided setup is a deterministic question flow; it does not call a model to interpret a conversation. Research and LinkedIn suggestions remain drafts. There is no social publisher.
+
+The supported live role-worker path in this slice is **local Docker microVM with Codex**, subject to its readiness checks and live verification. The fresh Local profile is unavailable because host read confinement is not implemented. Cloud remains unavailable even if a budget is configured: its boundary adapter is unfinished. Claude is a selectable configuration target, not a supported live role runtime in this release. These limits are separate from the existing standalone local Codex Development adapter.
+
+This is a single-user reference application with loopback access and SQLite business records, not a hosted multi-user service or the complete WorkChoir runtime. No open-source license has been selected yet.
+
+## Start the demonstration
+
+Requirements: Node.js **22.13 or later** and Git. The demo and standalone preparation start without installed packages. Domain workflows require the locked dependencies and a configured Temporal service.
+
+Start the example from the repository root.
+
+```sh
+npm start
+```
+
+Open **http://127.0.0.1:4318**. Choose a Domain, load its synthetic issues, and start Development work from **Handle whitespace in greeting names**. Inspect the changed files, patch and regression-test evidence, then accept the prepared result or request rework. After acceptance, **Apply patch to repository** writes the reviewed change to the configured local repository and records a receipt. In the demonstration this is the synthetic fixture repository.
+
+The five demonstration Domains share a tiny synthetic repository. The demo executor performs fixed transformations; it does not call an AI model or interpret arbitrary objectives. Development fixes the greeting fixture and runs real local regression tests. Other roles produce clearly labeled synthetic drafts. No cloud credentials are required.
+
+Data persists in `.home-lab/`, which is ignored by Git. Stop the server with Ctrl+C. A second server cannot use the same data directory.
+
+## Plan work in a Domain
+
+Open a Domain and choose **Backlog**, **Lifecycles** or **Guide**. These views work locally with SQLite. You can define a process and record manual work without a repository, model or Temporal service. Starting a bound Workflow still requires its Agents and coordinator.
+
+1. In **Backlog**, choose **Add idea**. Use **Manage** to set priority, assign a Squad, explain the order, defer or dismiss. Priority 1 comes first. The Squad filter includes stage owners and preserves the Domain order.
+2. In **Lifecycles**, pick a starting point and choose **Use template**, or choose **New lifecycle** and enter a sequence such as `Research → Prepare → Review → Verify`. The local parser understands arrows, “then” and new lines. Click a stage to edit prerequisites, owners, evidence, optional deliverables and active Workflows. For alternatives, give the stages a common choice group and the same prerequisites.
+3. **Save draft**, **Preview**, then **Activate version**. A template creates no Agents or schedules. Existing Cases keep their chosen version. Automatic selection is off by default. An explicit rule matches an exact issue on a new owner observation with evidence and the chosen Lifecycle, up to a case limit and expiration. Tickets, guide excerpts and recommendations cannot trigger that rule.
+4. Open **Backlog → Select lifecycle → Start case**. Select a stage on the diagram to work on it. Start an authorized Workflow, link Developer work or record an observation. Submit evidence, resolve waits, review required stages and **Verify outcome**. Rework invalidates the dependent path and keeps earlier attempts in history. A reviewed patch alone cannot close a linked article Case awaiting public verification or draft review.
+
+The seven editable starting points cover editorial publishing, place coverage, multi-platform releases, learning content, product feedback, community triage and household automation. Their evidence prompts describe what to verify. Use owner observations for systems without adapters, such as a mobile release track. The app cannot authenticate an educator’s qualifications or inspect an external rollout from a written observation.
+
+New research batches create one Idea per topic when they reach review. For an older Run use **Research proposals → Import ideas**. Importing again preserves the original entries. A repeated issue and subject enrich the current entry. A new occurrence after closure links back to the earlier Idea. To apply a country-level observation to several cities, open **Evidence and history → Link evidence to other ideas**. Select up to 40 entries in this Domain. Each receives a reference to the source revision. Submitted or satisfied stages may need reassessment.
+
+### External tickets
+
+**Link Markdown ticket** reads one committed `.md` or `.markdown` file from a configured repository at Git HEAD. Use a relative path such as `tickets/ABC-123.md`. **Link issue or PR** reads a bound GitHub issue or PR and up to 50 conversation comments. **Refresh ticket** preserves the owner’s rank and prior evidence. A changed ticket triggers reassessment of an active Case. Backlog refresh is manual and separate from guide refresh.
+
+For Markdown changes, use the reviewed Developer path. **Draft reply** prepares a GitHub comment locally. Sending requires `"allowTicketReplies": true` on that repository in private host configuration and explicit approval of the preview. This permission is independent of release permissions. A changed thread requires a new preview. Check GitHub manually if a delivery receipt is uncertain. Demo approval only simulates delivery.
+
+### Build a cited guide
+
+Use **Guide → Add source**. Select tracked repository files, upload files or a folder, choose an approved URL from the Domain's `researchSources`, link an issue or PR, or select **Work and decisions**. Choose a common topic to compare design, implementation and observations. Add only material appropriate for this owner. Use non-sensitive UTF-8 text. The guide reads up to 512 KiB per file and 1 MiB per source, subject to upload limits. The source view reports gaps.
+
+Ask a question, inspect a numbered citation, then **Create idea** or **Propose correction**. Local search ranks passages by matching words and flags simple disagreements such as conflicting durations. It can miss conflicts or match unrelated statements. Check the original versions. Handbook edits and cross-Domain summaries need review. Sharing authorizes the reviewed summary for private writing in the chosen Domain. Public quotation, posting and access to originals require separate authority.
+
+While the server runs it checks Git and work records for changes about every 30 seconds. Remote sources are due hourly. You can refresh on demand or replace uploaded files. Removed sources and withdrawn summaries leave the readable guide and dependent views. Historical data remains in the local journal. Protect the data directory and backups accordingly.
+
+### Living documentation
+
+The **Overview** provides a cited introduction, an interactive architecture map, a sequence diagram, process instructions and knowledge gaps. Select a component to explore its inputs and outputs. Expand **Steps and citations** to check an interaction. **Create idea** under a gap adds it to the Backlog with its exact evidence. It leaves priority and selection to the owner. Generated documents are drafts. Approved handbook text has a separate review process.
+
+Automatic discovery is an opt-in setting on a private Domain. For example, add this property alongside a configured repository binding. Replace the illustrative paths with your own.
+
+```json
+{
+  "documentation": {
+    "repositories": [
+      { "repositoryBindingId": "primary", "paths": ["README.md", "docs/architecture.md"], "discover": true }
+    ],
+    "work": true,
+    "focus": "Explain how a submission moves from intake to published evidence.",
+    "model": "codex"
+  }
+}
+```
+
+- Supply exact paths for a restricted list. Enabling `discover` also looks for related READMEs, architecture notes, entry points, manifests, services and CI definitions at committed Git HEAD. Omitting paths enables discovery by default. Up to 40 ordinary files and 960 representative passages per managed source are available. Generated, private, oversized or sensitive material may be skipped. Screening is heuristic. Only enable discovery for repositories suitable for the selected provider.
+- For a directory without a repository use `"library": { "root": "/absolute/document-root", "paths": ["system.md"] }` inside `documentation`. This reads only the listed regular files. On a disabled Domain the library is the sole source and existing repository and workflow restrictions stay in place.
+- `work` includes structural Workflow and Lifecycle steps and selected work and decision facts. Exclude it to keep those records out of managed evidence.
+- Omit `model` for local excerpts. With `codex`, restart Home Lab and choose **Guide → Sources → Set up documentation Agent**. Inspect and activate the isolated plan. Each Domain uses one dedicated Researcher with only context reading and research-note output. Model runs use the configured Docker Codex subscription and the shared execution slot. There is no cloud fallback. The host gives the model bounded, numbered excerpts and the question. Manual sources, shared summaries, approved handbook text and local-only exchanges stay out of automatic model context. Select **Search locally only** for those materials.
+
+Home Lab checks for changes when it starts and about every 30 seconds while running. **Update guide** checks the configured sources on demand. A new source version invalidates the previous generated view. The service validates citation identifiers and diagram endpoints, and checks current authorization again before saving. These checks cannot guarantee a factual interpretation. Partial coverage is labeled. If generation fails, the UI shows local excerpts and the worker backs off before retrying.
+
+**Conversation** shows up to 16 recent exchanges for the current evidence. Follow-up questions can use recent Codex answers from the same Domain. A source change hides earlier exchanges and starts fresh. **Clear conversation** removes the active exchange list. These controls do not erase prior source versions or backups.
+
+## Domain Agents and weekly workflows
+
+Create a Domain and Squad, then use **Create Agent** to set its purpose, company role, requested capabilities, output criteria, provider and runtime. **Inspect plan** shows the server-computed permissions and readiness; saved drafts can be edited before activation. Company roles narrow a built-in role and can be reused across Domains without transferring credentials or grants. Free-text boundaries supplement enforced policy; they cannot expand it. Native Docker/provider sign-in takes place outside Home Lab; the UI never collects tokens.
+
+Use **Create workflow** to edit and reorder sequential Agent steps, choose each step's capabilities and artifact formats, select an explicit repository for code preparation, review source URLs, and set a weekly day/time/IANA timezone or manual start. The preview saves a draft; activation binds that definition and Agent revisions. **Edit setup** changes the draft while the card continues to show the active version. **Pause weekly schedule** records an immediate stop to future admissions independently of Agent/coordinator readiness; its delivery status shows when Temporal confirms the pause. Existing runs continue. Resume by reviewing and activating a schedule again. Branches, arbitrary executable conditions and publication steps are unsupported. Each recipient uses its own Domain grants. A Designer can produce text/JSON specifications and raster artifacts; a Developer produces a separate Case whose patch still needs the existing review/application/release commands.
+
+The publishing sequence researches up to three useful topics, prepares content proposals and waits for topic selection. The host captures bounded public HTTPS source snapshots. A run shows each Agent response alongside your decisions, with earlier versions collapsed. Review accepts preparation, rejects it, or requests bounded rework from a selected step. Existing run receipts retain their original steps.
+
+New editorial results show [research evidence checks](../../research-quality.md) alongside recommendations. Check capture failures, article dates, source links and per-topic warnings before accepting. A source link alone cannot establish that a claim is true. Earlier review receipts retain their original evidence.
+
+Temporal owns durable schedules, timers and review waits. The local business journal/outbox is `platform.sqlite`; existing Cases stay in `homelab.sqlite`. The supplied coordinator's PostgreSQL stores Temporal data, not Home Lab business records. Install dependencies with `npm ci --ignore-scripts` and follow the [coordinator guide](../../deployment/README.md), then start Home Lab with `HOMELAB_TEMPORAL_ADDRESS=127.0.0.1:7233`. The UI shows coordinator readiness; there is no local cron fallback. Keep the host running for scheduled work.
+
+The global execution slot is shared with standalone preparation. Domain steps allow twenty minutes and at most two owner-requested rework cycles; owner-review waits release the slot. Uncertain termination requires reconciliation before reuse. These limits are not a hard model-spending cap. Follow the [Agent runtime guide](../../agent-runtime.md) for native setup, the pinned Codex template/kit, supported `sbx` version and measured transport checks; Docker Desktop alone is insufficient. Readiness reports prerequisites, while successful inference, containment and recovery require separate live evidence.
+
+## Standalone preparation and product examples
+
+**New work** retains the original preparation workflow. Live private repository work supports Development only; use a Domain Agent workflow for other roles. Demonstration Domains also offer fixed synthetic outputs:
+
+| Role | Reviewable result |
+| --- | --- |
+| Development | Source changes, a patch and validation evidence; separate local application or GitHub release after acceptance |
+| Design | A design brief, alternatives and evaluation plan |
+| Marketing | Audience, campaign draft, claims to verify and measurement plan |
+| Observability | An investigation draft that identifies available and missing evidence |
+| Connections | A relationship brief and outreach draft |
+
+Connections means relationships and outreach. The demonstration drafts do not send messages. Existing non-development Case history remains readable, but new live non-development Cases are blocked because the old shared coding adapter does not enforce those role boundaries. This slice has no live analytics, monitoring, contact-service or social-publication connector.
+
+The catalogue separately labels travel, household, learning and editorial **product-capability contract examples**. Those examples belong to the customer application's own identity, data and decision boundaries. A Home Lab Domain operator does not inherit customer authority. The [synthetic domain suite](../../domain-examples/README.md) also demonstrates platform self-development without changing the current run's authority. These are deterministic contracts with simulated backends, not live product integrations.
+
+## Connect private Domains
+
+Copy [domains.example.json](../../domains.example.json) to a private location outside the distributable example, or use a filename ending in `.local.json`, which this directory ignores. Configure `domains[].resources` for repository bindings and `researchSources` for approved public sources. A repository-free Domain can organize Agents and research; repository preparation requires a binding. Each development step or new Case selects one binding explicitly, including when a Domain has several. The browser cannot supply host paths.
+
+The legacy [projects.example.json](../../projects.example.json) format remains supported: each `projects[]` entry provides its original `id`, `name`, absolute `repositoryPath`, optional `githubRepository`, and `codex` executor. It appears as a Domain with the same ID and a legacy repository binding. Preserve private bindings outside public commits; do not rewrite stored `projectId` values or historical receipts merely to rename the UI.
+
+```sh
+HOMELAB_CONFIG=/absolute/path/to/domains.local.json \
+HOMELAB_DATA_DIR=/absolute/path/to/home-lab-data \
+npm start
+```
+
+`HOMELAB_PORT` optionally changes the port; the server always binds to `127.0.0.1`. Private configuration replaces the demonstration portfolio. Domain IDs and resource IDs are stable lowercase identifiers. Private configuration cannot assign the deterministic demo executor to a real repository. Objective, description, archetype and color shape the UI; `enabled: false` and `disabledReason` keep unfinished configuration visible without admitting work.
+
+For standalone live Development preparation, install a supported **Codex CLI**, complete its normal login, and make `codex` available on the server's PATH. Its workspace sandbox must work on the host. The UI's availability indicator checks whether the executable is installed; it does not prove authentication or model access. The adapter uses the CLI's default model and account. This standalone adapter does not support Claude Code.
+
+For GitHub issue intake, install **GitHub CLI**, complete its normal login, and configure `githubRepository` as `owner/repository`. Home Lab reads the first page of up to 50 open issue/PR entries and excludes pull requests; it does not paginate. The server captures the selected issue's loaded snapshot. A repository binding without GitHub can still start from a written objective.
+
+GitHub releases are opt-in per repository binding. Add `"release": { "enabled": true, "baseBranch": "main", "mergeMethod": "squash" }` to the repository resource (or the legacy project entry), alongside its `githubRepository`. This initial profile targets `main` and uses squash merges. Git and the authenticated GitHub CLI need permission to push the dedicated branch, open a pull request, read its checks and reviews, and merge under the repository's rules. Enabling the capability does not release existing work; each accepted result has an explicit **Commit and open PR** action. Demonstration Domains cannot perform remote releases.
+
+The source repository must have a commit. Each run copies its captured `HEAD` into a separate checkout with no shared writable Git objects and removes the remote. Uncommitted changes and untracked files, including untracked installed dependencies, are excluded. Preparation does not modify the source checkout. Only the separate **Apply patch to repository** action writes an accepted Development patch back to it. Worker command networking is disabled, and the worker is instructed not to install packages; it must report missing dependencies. Repositories whose checkout encoding or line-ending normalization changes the raw baseline are rejected by this initial review profile; they need a suitable adapter before execution.
+
+## Attach files and folders
+
+For standalone Cases in **New work**, use **Add files** or **Add folder**, review the selected paths, and remove anything irrelevant before choosing **Prepare work**. You can combine multiple selections. Folder paths are preserved; empty folders are omitted. Each work item accepts up to **100 files**, **10 MiB per file**, and **25 MiB total**. Folder selection visibly skips `.git`, `node_modules`, `.aws`, `.ssh`, `.codex`, `.agents` and `.env` files (including `.env.*`). The server validates the same exclusions, relative paths and size limits.
+
+Original bytes are saved atomically with the work record and survive restart. The work detail lists the captured files and lets you download them. To supply different context, create new work: changing an existing task's evidence would invalidate its review.
+
+The Codex adapter receives a separate read-only context directory, preserving relative paths and identifying the files as reference data. Uploaded instructions cannot grant new authority. Context is kept outside the checkout and is excluded from the prepared patch; its hashes are bound to review evidence and checked before review. Source files, text, documents and images can be attached. Interpretation of PDF, image, archive or other formats depends on the executor's available tools; Home Lab does not automatically extract or index them. The deterministic demo retains attachments but does not interpret their content.
+
+## From an editorial proposal to a published article
+
+For a Markdown publication, add a `publishing` object to the private Domain configuration. The repository must already be configured for standalone Development work. For a legacy repository use the binding ID `primary`. The directory and public URL map the same slug to a Markdown file and its production page.
+
+```json
+{
+  "publishing": {
+    "repositoryBindingId": "primary",
+    "directory": "content/posts",
+    "baseUrl": "https://example.org/posts/"
+  }
+}
+```
+
+1. Use a research and proposal workflow with a `topics` output. For previously activated workflows, remove early social steps and review the new sequence before activation.
+2. For a selected topic, open the active writing stage in its Backlog Case and choose **Assign article**. Separate selected topics from one Run can have independent Developer assignments and URLs. For standalone work use **Accept and assign Developer** on the Run, or **Accept only** and **Assign Developer** later. Review the brief, slug and same-Domain manager with `social.draft`. The coding CLI gets the latest reviewed step files and feedback in an isolated checkout.
+3. Check the patch and rendered page. Acceptance starts observation of the configured production URL. Release is separately authorized and may deploy the site. Home Lab never deploys an article through the publication check.
+4. The observer reads the exact public HTTPS page and checks its heading, canonical link when present, and two passages from the accepted new Markdown file. The supported format uses YAML front matter with a one-line title, at least two distinct prose paragraphs of 70 characters or more and a trailing-slash URL. This checks article identity, not byte-for-byte deployment provenance. A merge, redirect, feed or title alone is insufficient. Checks resume from the journal on restart. After an unsuccessful check the next one is due in 15 minutes. **Check publication** requests an immediate check.
+5. Once verified, the selected manager receives the public text and URL through one durable workflow. It prepares separate X and LinkedIn drafts with the verified link. The manager has no posting authority in this step. Both drafts appear for owner review. Home Lab does not schedule or post them.
+
+The local server must be running to observe publication. Drafting needs the Temporal worker and an active manager with the pinned permissions. A change to the manager, site or repository configuration blocks the handoff. The URL and file path come from the host configuration and validated slug.
+
+The Case shows when the observer last checked, its attempt count and the next check. A missing page (404), connectivity failure, publisher server error, article mismatch, changed configuration or failed manager assignment each has its own diagnostic. Use the reference ID to match the receipt to the retained history. Older successful receipts have no attempt count.
+
+## Follow an outcome
+
+Open **Full work history** on a run or Case to see the linked stages and their recorded times. Each rework decision sits with the version it concerned. The article card distinguishes local acceptance, opening a pull request, production verification and drafting for each channel. When the card says **No PR requested**, opening a PR still requires the owner's decision. A site may deploy through a separate release process.
+
+The read-only trace command joins the two local journals. Point `HOMELAB_DATA_DIR` at the installation you want to inspect. Use one identifier per invocation.
+
+```sh
+npm run trace -- --run "$RUN_ID"
+npm run trace -- --case "$CASE_ID"
+npm run --silent trace -- --pr 'owner/repository#123' --json
+```
+
+The output includes identifiers, stage labels, timestamps and status. Original notes, article content, credentials, local paths and draft text remain in their respective records. A trace describes the saved state. To refresh remote evidence, use **Check PR now** or **Check publication** on the Developer Case.
+
+To share a shorter account, run `report` with the same selector. It omits record identifiers, PR URLs, paths and log contents. You can attach summaries from separately saved npm logs.
+
+```sh
+npm run --silent report -- --case "$CASE_ID" \
+  --verify-log "$VERIFY_LOG" --browser-log "$BROWSER_LOG" \
+  --durability-log "$DURABILITY_LOG" --json
+```
+
+Each optional log must come from the corresponding command in [Verify and diagnose](#verify-and-diagnose). Capture both output streams in a separate file for each command. The report dates each summary by the file's modification time. It reads recorded outcomes and test counts without rerunning tests or contacting external services. An incomplete or absent log cannot establish a passing result.
+
+## Standalone Case review and recovery
+
+Standalone preparation progresses through intake, preparation, validation and review. Execution is serial, with at most ten unfinished cases admitted at a time. Cancel is available while work is queued or running; partial files may remain for inspection.
+
+Review shows the exact patch, captured base revision, evidence digest and checks. Independent raw-file coverage and diff-hygiene checks are distinct from **agent-reported, unverified** live application tests. Inspect and independently validate live changes before relying on them. Review rejects stale case revisions or changed evidence, and acceptance also rejects an advanced source `HEAD` or a failed independent check.
+
+**Accept prepared result** records a local review decision. It does not apply the patch to the source repository, commit, push, merge, deploy, publish or send anything. Requesting rework records that decision without automatically running again. Start new work explicitly after inspecting the previous result.
+
+For accepted **Development** work, **Apply patch to repository** is a separate command authorizing a local write. The host rechecks the accepted evidence and attached context, the configured repository binding, its captured `HEAD`, and the source index and tracked file bytes before applying the exact reviewed patch. Changed evidence, a stale revision, a different source revision, tracked changes or nonignored untracked files block the action. Existing ignored files at new patch destinations also block it. Inspect the reported condition and preserve existing work before trying again; Home Lab does not reset or discard it for you. The resulting files are **uncommitted local changes**. The worker does not gain access to the source repository, and this action does not commit, push, merge, deploy, publish or send messages.
+
+Unrelated ignored files and unaffected submodule contents are preserved and excluded from the clean-source check. Patches that touch submodules are rejected; file/directory transitions may also require manual handling. Home Lab instances share a repository lock, but ordinary editors and Git tools do not honor that lock: keep them idle during application. The host verifies written file bytes and executable modes against the reviewed result without staging the changes.
+
+The work record keeps the review decision and a separate application receipt with the applied fingerprint, files and time. A repeated matching application request returns the recorded receipt without writing again. An in-progress or uncertain application is never automatically retried. If it needs reconciliation, inspect the configured repository and work record manually before taking further action; a missing success receipt does not prove that no files were written.
+
+The host persists application intent before writing. An interrupted or uncertain write retains `homelab-apply.lock` in the repository's Git directory and blocks further Home Lab application to that repository. This slice has no automated reconciliation command: an operator must reconcile the stored record, actual files and retained lock before further application. Removing the lock alone does not clear an uncertain receipt. No rollback or reset is attempted.
+
+## Commit, open a PR and follow progress
+
+For accepted Development work in a release-enabled repository binding, **Commit and open PR** authorizes the host to commit the exact reviewed patch in a separate release checkout, push a dedicated branch and open a PR targeting the configured repository's `main` branch. Local application is optional; the release step does not stage or commit your working directory's unrelated changes. It also leaves your local branches unchanged after a remote merge. The coding worker retains its isolated, preparation-only authority. The host revalidates the accepted evidence and context before publishing. The configured source origin must match the GitHub binding, a direct Git author identity must be available, and remote `main` must still match the reviewed base before publication; otherwise prepare and approve refreshed work.
+
+Choose the pull request and merge policy before using **Commit and open PR**. Editorial Cases default to a draft PR. Mark it ready for review on GitHub when appropriate. A draft or a ready PR with manual merge gives Home Lab observation access only after opening the PR. Other Development Cases default to a ready PR with conditional squash merge after CI passes and GitHub requirements are satisfied. Merging may trigger the repository's deployment or publication workflows. The UI shows the target repository and branch before this decision.
+
+After creation, the server observes due PRs on a 30-second cycle and persists their state, check results, GitHub review decision and next observation time. Requests execute sequentially, so a busy cycle can take longer. The work detail links to the PR and shows progress even after a browser refresh. The loop runs while the server is running; closing the tab does not stop it. **Check PR now** requests a fresh observation. **Pause observation** stops future observation and merge attempts; it is unavailable after a merge request starts and cannot cancel a GitHub request already sent, close the PR or undo a merge. Observation pauses after 24 hours. **Resume observation** opens another 24-hour window with the existing merge policy. On restart, recorded PRs resume observation; interrupted preparation requires inspection, and interrupted publication is reconciled by looking for the existing PR without repeating a push or creation request.
+
+Automatic merge requires passing CI and GitHub eligibility for the reviewed PR head. An empty check list is blocked rather than treated as success. This profile requires every observed current check, status and workflow result to succeed; skipped, neutral and canceled outcomes do not qualify. Pending or failed CI, unresolved required human reviews, requested reviews, unresolved threads, branch requirements and conflicts prevent merging; Home Lab does not override them or use an administrator bypass. Unreadable policy and unsupported rules, including merge queues or required deployment/signature policies, block automation. Configure the repository's required checks and review rules in GitHub as well: Home Lab's observation is not a replacement for server-enforced branch protection. The loop observes failures and review progress; it does not silently rewrite the approved patch, repair CI, rebase or force-push. Changes that alter the patch need a fresh preparation and review.
+
+The accepted work status and release receipt are separate. A receipt records the authorized patch digest, repository, branch, commit and PR, along with observations. Repeated start requests do not create a second release. Unknown publish or merge outcomes require reconciliation against GitHub rather than blind retries. The UI withholds another start action when the response is uncertain. Inspect both the receipt and remote state before any recovery; a missing response does not establish that no remote change occurred.
+
+The adapter uses GitHub's [asynchronous merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request-asynchronously) with the accepted head SHA and `bypass_rules: false`, then persists and polls its request ID. There is no fallback to a merge API that lacks that explicit no-bypass option. GitHub enforces the expected head and its rules at the merge boundary. Base-branch and PR-stack identity are observations immediately before the request: the API has no expected-base or expected-stack condition. Avoid changing those PR identities during release. Unsupported or expired merge receipts require manual reconciliation.
+
+Standalone live Development runs have a ten-minute execution timeout, but this adapter has **no hard monetary cap**. Codex model requests still use the authenticated account even though worker command networking is disabled. User configuration, apps, plugins, hooks, browser/computer tools and worker multi-agent execution are disabled by the adapter. This is a local preparation boundary, not a guarantee of hostile multi-tenant isolation.
+
+On restart, unfinished preparation becomes `interrupted`; it is not resumed or retried. An interrupted application requires reconciliation and is not reapplied automatically. After an abrupt server exit, inspect partial checkouts and any application receipt, and stop orphaned agent processes before starting new live work. Case records and review artifacts remain in the configured data directory for manual reconciliation. The local process controls do not establish full containment of independently detached descendants.
+
+### Required CI results
+
+Configure `release.requiredChecks` per repository in the private Domain file. For example, `"release": { "enabled": true, "requiredChecks": ["validate-site"] }` requires that exact GitHub check run name or commit status context on the approved head. Use the job name as shown by GitHub. Missing results keep the PR waiting. Failed, skipped and neutral checks block an automatic merge. The repository's own GitHub rules also apply. When only commit statuses report, at least one must be explicitly required by the Domain or GitHub. A lone successful preview deployment does not enable automatic merge by default.
+
+The host binds the list to the reviewed repository configuration and rechecks it immediately before merging. Changing a binding may require fresh review. Install the relevant CI job before enabling its name.
+
+### Synchronize after a merge
+
+On a merged Case, **Check local repository** compares local `main`, the recorded release and remote `main`. This inspection leaves the checkout unchanged. Keep editors and other Git clients idle while synchronizing. **Synchronize local repository** is a separate owner action. It can fast-forward a clean checkout at the reviewed base, or track identical files from a recorded local application without overwriting them. The destination must be the recorded merge with the accepted tree. No branch is pushed.
+
+Other branches, staged changes, additional local work, drift on remote main, or an interrupted operation need manual inspection. Preserve any subsequent edits. If synchronization is interrupted, inspect the Case receipt, local files, index, references and repository lock before taking further action. A retained lock signals an uncertain result.
+
+## Local API
+
+The UI uses same-origin JSON endpoints. The server validates loopback host/origin and requires its local browser session for application data and commands. This is not a public API or an identity system for multiple users. Repository paths, executors and command arguments come from server configuration, not browser-supplied execution instructions.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/bootstrap` | Domains (plus the legacy `projects` alias), Squads, Agents, role templates, workflows/runs, Cases, coordinator readiness and limitations |
+| `GET /api/diagnostics` | Authenticated coordinator state and up to 100 recent distinct failures with counts, correlation IDs and recovery guidance |
+| `GET/POST /api/domains` | List or create Domain metadata; host resource bindings remain private configuration |
+| `GET /api/domains/:id/planning` | Visible Ideas, Cases, Lifecycle drafts, active versions and starter templates |
+| `POST /api/domains/:id/planning/:action` | Chat, draft, preview, activate or revoke a selection rule. Capture, update, relate, import, refresh and select Ideas. Record progress on a Case. |
+| `GET /api/domains/:id/guide` and `POST /api/domains/:id/guide/:action` | Source versions, cited questions, conflicts, handbook review, sharing and linked Ideas |
+| `GET /api/domains/:id/documentation` and `POST /api/domains/:id/documentation/:action` | Read current document and exchanges, or use `generate`, `ask`, `clear` and `gap`. Mutations use a stable Idempotency-Key. |
+| `GET /api/domains/:id/tickets` and `POST /api/domains/:id/tickets/:action` | List reply receipts, preview a reply or approve the exact current draft |
+| `POST /api/domains/:id/squads` | Create a Squad in its Domain |
+| `POST /api/role-templates` | Create a company role narrowed from a built-in base role |
+| `GET/POST /api/agents` | List Agents or save an unactivated draft |
+| `POST /api/agents/:id/draft` | Edit a draft/action-required Agent with `expectedRevision` |
+| `POST /api/agents/:id/preview` | Effective policy, exact plan digest and runtime readiness |
+| `POST /api/agents/:id/activate` | Provision the reviewed `approvedDigest` with `expectedRevision`; blocked prerequisites do not become active |
+| `POST /api/agents/:id/suspend` | Revoke admission and stop owned environments; requires `expectedRevision` |
+| `GET /api/runtimes` | Per-profile, per-provider readiness checks |
+| `POST /api/domain-workflows/preview` | Validate and preview a supplied `draft` |
+| `POST /api/domain-workflows` | Persist a workflow draft |
+| `POST /api/domain-workflows/:id/activate` | Pin `previewDigest` with `expectedRevision` |
+| `POST /api/domain-workflows/:id/run` | Admit an occurrence using its `Idempotency-Key` |
+| `POST /api/domain-workflows/:id/draft` | Save an edited `draft` with the workflow `expectedRevision`; active runs/definition stay pinned |
+| `POST /api/domain-workflows/:id/pause-schedule` | Stop future scheduled admission using the schedule `expectedRevision`; coordinator delivery is recorded separately |
+| `POST /api/workflow-runs/:id/review` | `choice` (accept/rework/reject), `expectedRevision`, `actionDigest`, optional `note` and rework `targetStepId` |
+| `POST /api/workflow-runs/:id/article` | Assign or replay Developer work with `expectedRevision`, `actionDigest`, `brief`, `slug`, `agentId`, `agentRevision` and optional review `note`. A waiting review is accepted explicitly by this command |
+| `POST /api/cases/:id/publication` | Send `{}` to check the configured URL of the accepted patch. The returned receipt links the social run once verified. Bootstrap includes `publications` |
+| `GET /api/workflow-artifacts/:id` | Authenticated original artifact download; URL-encode the artifact ID |
+| `GET /api/domains/:id/issues?repositoryBindingId=…` | Read-only issue intake for the selected repository |
+| `GET /api/projects/:id/issues` | Compatibility route for legacy repository bindings; refreshes are rate limited |
+| `GET /api/cases` | Persisted work records |
+| `POST /api/cases` | New callers use `domainId` and `repositoryBindingId`; legacy callers retain `projectId`. Also `workflowId`, `title`, `objective`, optional `issue.number` and `attachments: [{path, contentBase64}]`; requires an `Idempotency-Key` |
+| `GET /api/cases/:id` | Work, events and available evidence |
+| `GET /api/trace` | One URL-encoded query parameter, `run`, `case` or `pr`. Encode the PR separator as `%23`. Returns the same sanitized history as the CLI. |
+| `GET /api/cases/:id/context/:index` | Authenticated download of one original file as an attachment; index comes from `contextBundle.files` |
+| `GET /api/cases/:id/patch` | Download the stored review patch |
+| `POST /api/cases/:id/cancel` | `expectedRevision` |
+| `POST /api/cases/:id/review` | `choice` (`accept` or `rework`), `expectedRevision`, `actionDigest`, optional `note` |
+| `POST /api/cases/:id/apply` | `expectedRevision`, `actionDigest`; applies an accepted Development patch to its configured local repository |
+| `POST /api/cases/:id/release` | `expectedRevision`, `actionDigest`, `autoMerge` (boolean) and optional `draft` (boolean, defaults to false). Creates a commit, pushes a branch and opens a PR. Drafts require `autoMerge: false`. |
+| `POST /api/cases/:id/release/observe` | `expectedRevision`; refreshes the existing PR's checks, reviews and merge eligibility |
+| `POST /api/cases/:id/release/pause` | `expectedRevision`; pauses future observation and merge attempts |
+| `POST /api/cases/:id/release/resume` | `expectedRevision`; resumes a paused release with its existing merge policy |
+| `POST /api/cases/:id/release/inspect` | `expectedRevision`. Check the merged Case and repository. Returns `inspection` with state, reason and observed commit IDs. |
+| `POST /api/cases/:id/release/sync` | `expectedRevision`, `actionDigest`, `localHead` and `remoteHead` from the reviewed patch and fresh inspection. Explicitly synchronize the local checkout. |
+
+Duplicate creation with the same key and payload returns the existing case; a changed payload conflicts. Attachment metadata is canonicalized and hashed, so reordering the same files preserves the receipt while changing their bytes or paths conflicts. Case responses contain a `contextBundle` manifest with a digest, total bytes and each file's path, size and SHA-256; original bytes are available only through the authenticated download route. Review and application commands use the displayed case revision and evidence digest. Application leaves the case `status` as `accepted` and adds `application` with `state` (`applying`, `applied` or `reconciliation_required`), `scope: "local-working-tree"`, the fingerprint, base revision, files and timestamps. Errors use `{ "error": { "code": "…", "message": "…" } }`. These are local application contracts, not stable production WorkChoir wire schemas.
+
+Release commands also use the displayed case revision. A release keeps `status: "accepted"` and adds `release` with its state (`preparing`, `publishing`, `waiting_ci`, `waiting_review`, `ready`, `blocked`, `merging`, `merged`, `closed`, `paused` or `reconciliation_required`), approved digest, repository, base branch, working branch, merge authorization and timestamps. Once available it includes `commitSha`, `pr`, and `observation` with check results and review state. `nextPollAt`, `lastObservedAt` and `pollCount` describe the observation loop. These receipts are persisted independently of whether a browser is connected.
+
+## Verify and diagnose
+
+```sh
+npm ci --ignore-scripts
+npm run verify
+npm run hooks:install
+npm run doctor
+```
+
+The demo and standalone preparation start without installed packages. Domain workflows require the locked dependencies and a configured Temporal service. Verification runs lint, JavaScript syntax checks, the test suite, Domain examples, two offline acceptance scenarios and the release-source audit. It uses synthetic Agents and temporary journals. HTTP tests need permission to bind a loopback port. The default checks make no model calls.
+
+| Command | What it exercises |
+| --- | --- |
+| `npm run acceptance` | Editorial preparation through article review, PR, verified publication and final social draft review, plus design-to-development handoff. Uses disposable Git fixtures, simulated providers and no real publication. |
+| `npm run test:browser` | Browser checks in Chromium against an isolated workspace. Install the matching engine once with `npm exec -- playwright install chromium --only-shell`. CI runs this as a separate job. |
+| `npm run acceptance -- --scenario worker-recovery` | A replacement Worker resumes the same review using a temporary Temporal test server. The first run may download a test binary. Use `--all` for all three scenarios |
+| `npm run test:durability` | [Coordinator recovery](../../deployment/README.md) with a disposable Docker Compose project, real Temporal and PostgreSQL, duplicate delivery, scheduling, pause and restart |
+| `npm run test:runtime` | [Local Docker microVM contract](../../agent-runtime.md) with an enrolled local sandbox runtime and a synthetic probe. Creates and removes disposable VMs without invoking a model |
+
+The repository-local pre-commit hook runs verification when repository files are staged. It rejects unstaged tracked changes and nonignored untracked application files so verification cannot depend on source omitted from the commit. Review and stage the complete application change, or move unrelated files outside the application; ignored runtime files and dependencies remain allowed. Install the hook once per checkout; its installer preserves other configured hooks. CI in the exported source repository runs the same verification on Node 22.13 and 26. CI execution and remote branch-protection settings are separate from preparing the workflow file.
+
+### Inspect a running or stopped installation
+
+Use the server's `HOMELAB_DATA_DIR` (default `.home-lab`) for journal commands. For full preflight also supply the same `HOMELAB_CONFIG`, `HOMELAB_TEMPORAL_ADDRESS` and optional `HOMELAB_TEMPORAL_NAMESPACE` as the server. Append `--json` to any inspection command for machine-readable output. Use `npm run --silent` in scripts.
+
+- `npm run status` summarizes the saved state. Filter with `npm run status -- --agents`, `--workflows`, `--failures` or `--environments`. Each list shows up to six rows with a count of omitted items.
+- `npm run status -- --releases` includes accepted Developer Cases where nobody requested a PR. Use `--publications` for publication attempts, recovery steps and upcoming checks.
+- `npm run diagnose -- --case "$CASE_ID"` follows the linked workflow, repository work, publication and social review. A specific run ID passed to `--workflow` also shows the linked outcome.
+- `npm run diagnose -- --workflow <workflow-or-run-id>` shows the latest five matching runs, pending commands and recent failures. Omit the filter for the whole journal. Repeated failures share a correlation ID and occurrence count. History can include resolved issues. Both journal commands are read-only and work while the server is down.
+- `npm run doctor` checks demo prerequisites. Use `--live` for coding CLI flags, `--auth` for login status and `--config <config-file>` for Domain bindings. `npm run doctor -- --all` includes those checks plus Docker runtime readiness, Temporal namespace and recent polling, execution reservations and pending delivery. It checks live services without calling a model or GitHub. Quota and application dependencies need separate verification.
+
+See [release.md](../../release.md) for the allowlisted export and strict artifact checks. A successful export is a source candidate; public distribution still needs a license decision and content review.
+
+## Read large context in small pieces
+
+Use the context helper for extracted text, Markdown and saved Git tree responses. Results are capped at 8,000 characters, with line numbers, continuation positions and truncation markers. Search is literal; tree lookup returns matching paths rather than full response envelopes.
+
+```sh
+npm run context -- outline examples/home-lab/README.md
+npm run context -- read examples/home-lab/README.md 1 30
+npm run context -- search examples/home-lab/README.md "Review and recovery"
+npm run context -- symbols lib/editorial.mjs publication
+node scripts/context.mjs capture reference < /absolute/path/to/source.txt
+node scripts/context.mjs tree /absolute/path/to/saved-tree.json skills/wayfinder
+```
+
+`symbols` lists JavaScript declarations and class methods with their line ranges. The name fragment is optional. Run `npm ci --ignore-scripts` to install the parser.
+
+Capture keeps the complete source in the ignored `.home-lab/context-cache/` directory with a content hash and private file permissions. It prints only metadata. Keep raw research or tool responses there and load selected sections. Extract PDFs to text before using this helper. The cache is never included in an export.

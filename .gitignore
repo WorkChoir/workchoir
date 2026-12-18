@@ -1,0 +1,15 @@
+.home-lab/
+*.local.json
+node_modules/
+*.log
+.workchoir/
+private/
+.DS_Store
+.env
+.env.*
+*.sqlite*
+*.db
+*.pem
+*.key
+.release-integrity.json
+*.tgz

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#20251f">
+    <meta name="description" content="A local workspace for your Domains, agent work, and thoughtful decisions.">
+    <title>Home Lab · Your Domain workspace</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/workspace.css">
+    <link rel="stylesheet" href="/documentation.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar" aria-label="Workspace navigation"></aside>
+      <div class="workspace">
+        <header class="topbar" id="topbar"></header>
+        <main id="main" tabindex="-1" aria-label="Workspace content">
+          <div class="loading-state" role="status"><span class="spinner"></span>Opening your workspace…</div>
+        </main>
+        <footer class="workspace-footer"><span>HOME LAB</span><span>Made for thoughtful progress.</span><span>Local reference application</span></footer>
+      </div>
+    </div>
+    <dialog id="new-work-dialog" class="work-dialog" aria-labelledby="new-work-title"></dialog>
+    <dialog id="setup-dialog" class="work-dialog setup-dialog" aria-labelledby="setup-title"></dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <noscript><p class="noscript">Home Lab needs JavaScript to connect to the local workspace.</p></noscript>
+  </body>
+</html>
