@@ -10,7 +10,7 @@ npm run release:export -- /absolute/path/to/fresh-workchoir
 npm run release:check -- /absolute/path/to/fresh-workchoir
 ```
 
-The destination's parent must already exist. The destination itself must not exist and must be outside the source directory. The exported repository contains both the platform and the Home Lab example. Run commands at its root. Install development dependencies in the exported directory, then run `npm run verify` before establishing a clean repository. Review licensing before public distribution; no license has been chosen yet.
+The destination's parent must already exist. The destination itself must not exist and must be outside the source directory. The exported repository contains both the platform and the Home Lab example. Run commands at its root. Install development dependencies in the exported directory, then run `npm run verify` before establishing a clean repository. Review the [Apache-2.0 license](LICENSE), [notices](NOTICE) and [maintainer checklist](MAINTAINING.md) before distribution.
 
 `npm run release:check` without an argument checks the working source. Both this check and `release:export` fail with `unclassified-source-file` when a file is missing from the allowlist and has no intentional exclusion. No files are added automatically. The check walks the application directory, including untracked files, without relying on Git or following symlinks.
 
@@ -35,5 +35,5 @@ Each entry must identify a single existing file with a nonempty reason. Duplicat
 The following paths already have fixed exclusions. The source walk skips their contents and the manifest cannot authorize them.
 
 - Git and dependencies use `.git` and `node_modules`. Generated output uses root `dist` and `coverage`, `.DS_Store` and the exporter's root `.release-integrity.json`.
-- Local records and credentials use `.home-lab`, `private`, `.aws`, `.codex`, `.agents`, `.ssh`, `.env`, `.env.*`, `credentials`, `auth.json`, `id_rsa` and `id_ed25519`.
+- Local records and credentials use `.home-lab`, `.workchoir`, `private`, `.aws`, `.codex`, `.agents`, `.ssh`, `.env`, `.env.*`, `credentials`, `auth.json`, `id_rsa` and `id_ed25519`.
 - Local bindings, databases, logs, keys and supplied documents have reserved suffixes `.local.json`, `.sqlite`, `.sqlite-shm`, `.sqlite-wal`, `.db`, `.log`, `.pem`, `.key`, `.pdf`, `.docx` and `.pptx`.

@@ -24,5 +24,5 @@ export default [
       ] }],
     },
   },
-  { files: ['examples/**/public/**/*.js'], languageOptions: { globals: { ...Object.fromEntries(Object.keys(globals.node).map(key => [key, 'off'])), ...globals.browser } } },
+  { files: ['examples/**/public/**/*.js', 'docs/**/*.js'], languageOptions: { globals: { ...Object.fromEntries(Object.keys(globals.node).map(key => [key, 'off'])), ...globals.browser } } },
 ];

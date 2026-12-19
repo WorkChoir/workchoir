@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/workchoir.svg" width="116" alt="WorkChoir singers holding a shared score"></p>
+
 # WorkChoir
 
 **One place for people and agents to work together.**
@@ -6,7 +8,20 @@ WorkChoir lets a team define what it takes to finish a piece of work. A develope
 
 [Home Lab](examples/home-lab/README.md) is the example web UI. The same local API can serve a different interface or run on its own.
 
-## Try it locally
+[Get started](https://workchoir.github.io/workchoir/) · [Build your own UI](docs/platform.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+## Build your first workspace
+
+```sh
+git clone https://github.com/WorkChoir/workchoir.git
+cd workchoir
+npm ci --ignore-scripts
+npm run tutorial
+```
+
+Open [the tutorial](http://127.0.0.1:4320). The door sign and newsletter disagree about closing time. The walkthrough creates a Domain, a Squad, a draft Researcher and one Idea. Decide what evidence would settle the question. No model or account is required. Stop with Ctrl+C. Run it again to recover the same records.
+
+## Try Home Lab locally
 
 Use Git and Node.js 22.13 or newer. From the repository root, run
 
@@ -64,4 +79,6 @@ A Workflow describes what agents can do within a stage. The Lifecycle defines wh
 
 This is an early, single-owner implementation. SQLite holds local records. Temporal coordinates scheduled workflows when configured. Real repository changes, external actions and publishing have separate review boundaries. The example uses simulated work by default. See the [run guide](examples/home-lab/README.md) for supported providers and recovery limits.
 
-The repository is private while the project prepares for distribution. No open-source license has been selected. The package is for local use and has not been published to a registry.
+WorkChoir is distributed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Install from source. The package is marked private to prevent accidental registry publication.
+
+Questions and feedback are welcome. [Tell us about your use case](https://github.com/WorkChoir/workchoir/issues/new/choose), [get help](SUPPORT.md) or [report a security concern privately](SECURITY.md). See [governance](GOVERNANCE.md) and our [code of conduct](CODE_OF_CONDUCT.md).

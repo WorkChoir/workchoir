@@ -8,7 +8,7 @@ The delivered Domain workflow slice provides guided setup, reusable company role
 
 The supported live role-worker path in this slice is **local Docker microVM with Codex**, subject to its readiness checks and live verification. The fresh Local profile is unavailable because host read confinement is not implemented. Cloud remains unavailable even if a budget is configured: its boundary adapter is unfinished. Claude is a selectable configuration target, not a supported live role runtime in this release. These limits are separate from the existing standalone local Codex Development adapter.
 
-This is a single-user reference application with loopback access and SQLite business records, not a hosted multi-user service or the complete WorkChoir runtime. No open-source license has been selected yet.
+This is a single-user reference application with loopback access and SQLite business records, not a hosted multi-user service or the complete WorkChoir runtime. WorkChoir and Home Lab are available under the [Apache License 2.0](../../LICENSE).
 
 ## Start the demonstration
 
@@ -320,7 +320,7 @@ Use the server's `HOMELAB_DATA_DIR` (default `.home-lab`) for journal commands. 
 - `npm run diagnose -- --workflow <workflow-or-run-id>` shows the latest five matching runs, pending commands and recent failures. Omit the filter for the whole journal. Repeated failures share a correlation ID and occurrence count. History can include resolved issues. Both journal commands are read-only and work while the server is down.
 - `npm run doctor` checks demo prerequisites. Use `--live` for coding CLI flags, `--auth` for login status and `--config <config-file>` for Domain bindings. `npm run doctor -- --all` includes those checks plus Docker runtime readiness, Temporal namespace and recent polling, execution reservations and pending delivery. It checks live services without calling a model or GitHub. Quota and application dependencies need separate verification.
 
-See [release.md](../../release.md) for the allowlisted export and strict artifact checks. A successful export is a source candidate; public distribution still needs a license decision and content review.
+See [release.md](../../release.md) for the allowlisted export and strict artifact checks. Review changes to the source inventory and [distribution checklist](../../MAINTAINING.md) before publishing.
 
 ## Read large context in small pieces
 
