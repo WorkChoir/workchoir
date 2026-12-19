@@ -36,7 +36,7 @@
     "eslint": "10.17.0",
     "espree": "11.2.0",
     "globals": "17.15.0",
-    "playwright": "1.61.1"
+    "playwright": "1.66.0"
   },
   "dependencies": {
     "@temporalio/activity": "1.28.0",
