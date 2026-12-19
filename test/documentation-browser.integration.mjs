@@ -187,3 +187,25 @@ test('upload keeps the editor open through a slow guide refresh so an immediate 
   assert.match(message.answer, /Wednesday at noon/);
   assert.deepEqual(message.claimIds, server.guide.snapshot(domainId).claims.map(claim => claim.id));
 });
+
+test('active guide cards follow the current Domain name and keep the original purpose in the plan', async t => {
+  const host = await workspace(t);
+  const server = await host.start(createHomeLab);
+  const purpose = 'Explain the old noticeboard.';
+  const guide = server.platformStore.create('agents', {
+    name: 'Documentation', domainId, guideOnly: true, state: 'active', purpose,
+    roleTemplateId: 'researcher', provider: 'codex', runtime: 'docker-microvm',
+    capabilities: ['context.read', 'artifact.write'], allowedOutputs: ['research-note']
+  });
+  const { page, button, title, dialog } = await openGuide(t, server);
+  await page.route('**/api/agents/' + guide.id + '/preview', route =>
+    route.fulfill({ json: { agent: guide, preview: { digest: 'example' } } }));
+  await page.goto(server.url + '/#domain/' + domainId);
+  const card = page.locator('.agent-card').filter({ has: title('Documentation') });
+  await card.waitFor();
+  assert.match(await card.innerText(), /Public bulletin/);
+  assert.doesNotMatch(await card.innerText(), /old noticeboard/);
+  await button('Inspect plan', card).click();
+  await dialog.getByText(purpose, { exact: true }).waitFor();
+  assert.deepEqual(server.platformStore.get('agents', guide.id), guide);
+});
