@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 120" role="img" aria-labelledby="name">
+  <title id="name">WorkChoir — three singers sharing a score with a check mark</title>
+  <g fill="#06472e" fill-rule="evenodd">
+    <path d="M64 5a15 15 0 1 1 0 30 15 15 0 1 1 0-30Zm0 17a3.3 3.8 0 1 1 0 7.6 3.3 3.8 0 1 1 0-7.6Z"/>
+    <path id="voice" d="M29 14a15 15 0 1 1 0 30 15 15 0 1 1 0-30Zm3 17a3.3 3.8 0 1 1 0 7.6 3.3 3.8 0 1 1 0-7.6Z"/>
+    <use href="#voice" transform="translate(128) scale(-1 1)"/>
+    <path d="M64 38q16 0 22 13 6-5 14-5c15 0 24 11 24 23q0 11-11 16l-12 30H83L64 98l-19 17H27L15 85Q4 80 4 69c0-12 9-23 24-23q8 0 14 5 6-13 22-13Z
+      M15 53l26 9 7 39-6 8H31L19 80h4a3 3 0 0 0 0-6h-6v-2h5a3 3 0 0 0 0-6h-3Z
+      M113 53l-26 9-7 39 6 8h11l12-29h-4a3 3 0 0 1 0-6h6v-2h-5a3 3 0 0 1 0-6h3Z
+      M45 62l19-8 19 8-7 36-12-10-12 10Z"/>
+  </g>
+  <path fill="none" stroke="#dc900a" stroke-width="5.6" d="m54 71 7 7 14-14"/>
+</svg>

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started · WorkChoir</title>
+<meta name="description" content="Build a local workspace with an agent, an evidence check and a decision for a person. A practical WorkChoir tutorial for builders.">
+<link rel="icon" href="workchoir.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#step-1">Skip to instructions</a>
+<header><div class="wrap bar">
+<a class="word" href="#top"><img src="workchoir.svg" alt="" width="44" height="42">WorkChoir</a>
+<nav aria-label="Primary"><a href="#step-1">Get started</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
+</div></header>
+<main id="top">
+<div class="intro"><div class="wrap hero"><div>
+<div class="eyebrow"><span class="dot"></span>Open source · Apache 2.0</div>
+<h1>Build your first<br>agent workflow.</h1>
+<p>Give an agent a clear task. Decide what proof you need. Keep the final call with a person.</p>
+<a class="start" href="#step-1">Start the tutorial <span>↓</span></a>
+</div>
+<div class="sheet"><div class="line"><span>Community library</span><span class="flag">Needs review</span></div>
+<p class="question">When do we close on Saturday?</p>
+<div class="notices"><div>Door sign<strong>2 pm</strong></div><div>Newsletter<strong>4 pm</strong></div></div>
+<div class="line decision"><img alt="" src="workchoir.svg" width="38" height="36"><span><strong>Hours researcher</strong><small>Flag the conflict for the owner</small></span></div>
+</div></div></div>
+<div class="wrap content">
+<aside><nav aria-label="Tutorial steps"><strong>On this page</strong>
+<a href="#step-1"><b>01</b>Install from source</a>
+<a href="#step-2"><b>02</b>Open your workspace</a>
+<a href="#step-3"><b>03</b>Define what done means</a>
+<a href="#step-4"><b>04</b>Review the evidence</a>
+<a href="#step-5"><b>05</b>Make it your own</a>
+<a href="#step-6"><b>06</b>Connect a live Agent</a>
+<a href="#step-7"><b>07</b>Run and review</a>
+<a href="#help"><b>?</b>Troubleshooting</a>
+</nav></aside>
+<article>
+<p class="lead">Two notices disagree. Which time should a library publish?</p>
+<p>In this tutorial you’ll build a workspace for the volunteer who owns that decision. WorkChoir provides the API and keeps the records. Home Lab is an example of a UI you can build on top.</p>
+<p><strong>Steps 1–5</strong> use fictional data on your computer. You can finish a Case without a model, Docker or a GitHub account. <strong>Steps 6–7</strong> are optional and use a real provider.</p>
+<section id="step-1"><span class="step">01 / 07</span><h2>Install from source</h2>
+<p>Use a terminal on macOS or Linux with Git, npm and Node.js 22.13 or newer. Check the versions, then clone the official repository. Run the remaining commands from its root.</p>
+<div class="code"><pre><code>git --version
+node --version
+npm --version
+git clone https://github.com/WorkChoir/workchoir.git
+cd workchoir
+npm ci --ignore-scripts
+npm run tutorial</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p class="ok"><strong>Check</strong> The terminal prints “Community library · Hours researcher (draft)” followed by a local link. Keep it running.</p>
+</section>
+<section id="step-2"><span class="step">02 / 07</span><h2>Meet the people and the work</h2>
+<p>Open the link printed by the command, or visit <a href="http://127.0.0.1:4320/">Home Lab on port 4320</a> and choose <strong>Community library</strong>. Nothing is sent to a model.</p>
+<dl><dt>Domain</dt><dd>Community library owns the outcome and the work history.</dd>
+<dt>Squad</dt><dd>Visitor information brings together the roles that maintain the notices.</dd>
+<dt>Agent</dt><dd>Hours researcher is a draft. It can be granted context reading and research-note writing. It has no publication grant.</dd>
+<dt>Idea</dt><dd>Find “Check Saturday opening hours before the next newsletter” in <strong>Backlog</strong>. An Idea records a possibility. You choose whether to start a Case.</dd></dl>
+<p>Find <strong>Hours researcher</strong> under Squads and Agents and choose <strong>Inspect plan</strong>. You may see setup requirements. Leave the Agent in draft for now.</p>
+</section>
+<section id="step-3"><span class="step">03 / 07</span><h2>Define what done means</h2>
+<p>Open <strong>Lifecycles → New lifecycle</strong>. Enter these stages in <strong>Describe the work</strong>, then choose <strong>Build diagram</strong>.</p>
+<div class="code"><pre><code>Compare notices → Confirm with owner → Verify both notices</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Name the Lifecycle <em>Correct a notice</em> and set the objective to <em>Both notices match confirmed hours</em>. Select each stage in the diagram. Assign the local owner and set the evidence it needs. Keep all three required. Require review for the confirmation stage.</p>
+<ol class="path"><li><strong>Compare notices</strong>Record both sources and their different closing times.</li><li><strong>Confirm with owner</strong>Record the owner’s decision and when it applies.</li><li><strong>Verify both notices</strong>Observe the same time in the door sign and the newsletter.</li></ol>
+<p>Choose <strong>Save draft → Preview → Activate version</strong>. In <strong>Backlog</strong> choose <strong>Select lifecycle</strong> on the Idea, select your version and choose <strong>Start case</strong>. You now have a Case with a path to completion.</p>
+</section>
+<section id="step-4"><span class="step">04 / 07</span><h2>Make a decision with evidence</h2>
+<p>Select the first stage in the Case. Choose <strong>Add evidence</strong>, record the two fictional observations, then <strong>Finish stage</strong>. What should happen next?</p>
+<div class="try"><strong>What time can we publish?</strong><div class="choices"><button type="button" data-choice="guess">2 pm</button><button type="button" data-choice="guess">4 pm</button><button type="button" data-choice="owner">Ask the owner</button></div>
+<p id="answer" aria-live="polite">Practice here. Your answer stays on this page.</p></div>
+<p>Neither notice resolves the disagreement. For the exercise, use this <strong>fictional owner response</strong> as evidence. “Saturday hours are 10 am to 2 pm, effective this week.” Choose <strong>Submit for review → Approve stage</strong>. For the last stage, record a simulated check of both notices, finish the stage and approve it if required. Choose <strong>Verify outcome → Complete case</strong>.</p>
+<p class="ok"><strong>Check</strong> The Case closes only after the required evidence and reviews. In a real deployment, replace the simulated observations with checked sources. WorkChoir does not update a physical sign.</p>
+</section>
+<section id="step-5"><span class="step">05 / 07</span><h2>Build the version your team needs</h2>
+<p>Stop with <kbd>Ctrl</kbd> + <kbd>C</kbd>. Restarting <code>npm run tutorial</code> reuses the saved records in <code>.workchoir/tutorial</code>. Repeated requests use stable keys so a retry does not create duplicates.</p>
+<p>Open <a href="https://github.com/WorkChoir/workchoir/blob/main/examples/first-platform/start.mjs">the starter</a>. Adapt the <code>lesson</code> values, including the key, to add a different Domain. For a product release, try <em>Release readiness</em>, <em>Mobile team</em> and <em>Check availability on the beta track</em>. Replace the example evidence and description inside <code>provision</code>. Run the tutorial again.</p>
+<p>Each step goes through the same HTTP interface. To build your own UI, start the empty API and follow the <a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">session, Domain and custom UI walkthrough</a>.</p>
+<div class="code"><pre><code>npm run start:api</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>The API listens on port 4319 and has no screen at <code>/</code>. Use <code>GET /api/session</code> and send the returned token as a bearer token. Keep it in memory. To use your own resources, pass <code>WORKCHOIR_CONFIG</code> pointing at a private copy of <a href="https://github.com/WorkChoir/workchoir/blob/main/domains.example.json">the configuration example</a>. Do not commit credentials or personal data.</p>
+<p>Prefer a ready-made UI? Stop the API and run <code>npm start</code> on port 4318 for five synthetic Domains. Its default data directory is <code>.home-lab</code>.</p>
+</section>
+<section id="step-6"><span class="step">06 / 07</span><h2>Optional · Connect a live Agent</h2>
+<p>Use a dedicated local environment. Real execution can consume provider quota and share approved context with the provider. Keep all services on loopback. Never share a Temporal namespace with another running installation.</p>
+<ol><li>Install Docker with Compose. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">microVM setup</a> including network restrictions, pinned images and authentication. The supported Agent profile uses local Docker Sandboxes with Codex. The Local and Cloud selectors are not live adapters.</li>
+<li>Enroll using the native <code>sbx login</code> and <code>sbx secret set openai --oauth</code> flows on a supported host. Check the runtime guide before changing any existing sandbox policy.</li>
+<li>Stop the tutorial. Set <code>HOMELAB_TEMPORAL_DB_PASSWORD</code> privately to a strong, persistent value using your environment’s secret manager. Follow the <a href="https://github.com/WorkChoir/workchoir/blob/main/deployment/README.md">coordinator guide</a>, then run these commands in the same shell.</li></ol>
+<div class="code"><pre><code>docker compose -f deployment/compose.temporal.yml config --quiet
+docker compose -f deployment/compose.temporal.yml up -d
+docker compose -f deployment/compose.temporal.yml ps
+WORKCHOIR_TUTORIAL_TEMPORAL_ADDRESS=127.0.0.1:7233 npm run tutorial</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Wait for the coordinator to be ready. Reopen <strong>Hours researcher → Inspect plan</strong>. Check the two capabilities, provider, runtime and output boundary. Resolve any blockers before choosing <strong>Activate reviewed plan</strong>. Only continue when the Agent is active.</p>
+</section>
+<section id="step-7"><span class="step">07 / 07</span><h2>Run once, then review</h2>
+<p>In Community library choose <strong>Create workflow</strong>. Name it <em>Check visitor information</em>. Remove the prefilled editorial and social steps. Keep one step assigned to Hours researcher and the final owner review.</p>
+<p>Set the required field to <code>summary</code>, maximum topics to zero and grant only <code>context.read</code> and <code>artifact.write</code>. Clear the suggested source URLs, leave the schedule off and enter this synthetic task.</p>
+<div class="code"><pre><code>The door sign says Saturday 10–14.
+The newsletter says Saturday 10–16.
+Summarize the conflict. Ask one question for the owner.
+Do not infer the correct time or publish anything.</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Review the diagram and permissions. Choose <strong>Activate reviewed workflow</strong>, then <strong>Run now</strong>. Inspect the output and request rework if it chose a time without evidence. Accepting a summary records your decision. It does not publish an update or close a Case.</p>
+<p>To connect this workflow to a Case, add the activated workflow to the comparison stage in a new Lifecycle version. Select that version for the next Idea. Existing Cases keep their original version.</p>
+<p>When finished, stop the tutorial and run <code>docker compose -f deployment/compose.temporal.yml stop</code> on the dedicated deployment. Scheduled work needs the server and coordinator running.</p>
+</section>
+<section id="help"><span class="step">HELP</span><h2>Troubleshooting</h2>
+<details><summary>Port 4320 is busy</summary><p>Use <code>WORKCHOIR_TUTORIAL_PORT=4322 npm run tutorial</code> and open the printed URL. A second process cannot share a locked data directory.</p></details>
+<details><summary>My Agent cannot start</summary><p>The draft works without a worker. For a live run check the coordinator, sandbox readiness and provider sign-in. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">runtime guide</a>. A queued run is waiting for a worker.</p></details>
+<details><summary>How can I contribute?</summary><p>Try the tutorial on a new setup and describe the first confusing step. <a href="https://github.com/WorkChoir/workchoir/issues/new/choose">Open a report</a> with synthetic data or read the <a href="https://github.com/WorkChoir/workchoir/blob/main/CONTRIBUTING.md">contributor guide</a>. Send security concerns through <a href="https://github.com/WorkChoir/workchoir/blob/main/SECURITY.md">private reporting</a>.</p></details>
+</section>
+</article></div></main>
+<footer><div class="wrap bar"><strong>WorkChoir</strong><a href="https://github.com/WorkChoir/workchoir/blob/main/LICENSE">Apache-2.0</a><a href="https://github.com/WorkChoir/workchoir">Source ↗</a><a href="#top">Back to top ↑</a></div></footer>
+</body></html>

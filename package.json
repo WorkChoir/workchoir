@@ -27,7 +27,8 @@
     "context": "node scripts/context.mjs",
     "release:check": "node scripts/release.mjs check",
     "release:export": "node scripts/release.mjs export",
-    "start:api": "node server.mjs"
+    "start:api": "node server.mjs",
+    "tutorial": "node examples/first-platform/start.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
@@ -47,5 +48,12 @@
   "files": [
     "server.mjs",
     "lib/"
-  ]
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WorkChoir/workchoir.git"
+  },
+  "homepage": "https://workchoir.github.io/workchoir/",
+  "bugs": "https://github.com/WorkChoir/workchoir/issues"
 }

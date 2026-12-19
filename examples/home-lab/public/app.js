@@ -772,8 +772,8 @@ function renderChrome() {
   closeNav.setAttribute('aria-label', 'Close navigation');
   $('#sidebar').replaceChildren(
     closeNav,
-    el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('span', { class: 'brand-mark' }, el('span'), el('span'), el('span'), el('span')), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
-    el('div', { class: 'workspace-label' }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Personal workspace'), el('span', {}, 'A place to make progress'))),
+    el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('img', { class: 'brand-mark', src: '/workchoir.svg', alt: '' }), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
+    el('div', { class: 'workspace-label' }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Personal workspace'), el('span', {}, 'Powered by WorkChoir'))),
     el('div', { class: 'nav-label' }, 'WORKSPACE'),
     el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Agents', 'people', 'agents'), navItem('Workflows', 'layers', 'workflows'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
     el('div', { class: 'sidebar-project-heading' }, el('div', { class: 'nav-label' }, 'YOUR DOMAINS'), el('span', {}, state.projects.length)),

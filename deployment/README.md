@@ -6,7 +6,7 @@ Domain workflows use the real Temporal TypeScript SDK for sequence progress, wee
 
 The Compose file supplies one Temporal server, PostgreSQL, schema initialization, the `home-lab` namespace and an optional operator UI. It follows Temporal's [small self-hosted deployment](https://docs.temporal.io/self-hosted-guide/small-deployment) and [official Compose example](https://github.com/temporalio/temporal-server-operations/blob/main/compose/docker-compose-postgres.yml). Images use explicit version tags. The read-only dynamic-config file keeps server defaults and supplies the file required by the server image. This is a single-host deployment with no high availability; PostgreSQL durability does not provide backups by itself.
 
-From the Home Lab application directory, set `HOMELAB_TEMPORAL_DB_PASSWORD` privately in the deployment environment, then validate and start:
+From the WorkChoir repository root, set `HOMELAB_TEMPORAL_DB_PASSWORD` privately in the deployment environment, then validate and start:
 
 ```sh
 docker compose -f deployment/compose.temporal.yml config --quiet
