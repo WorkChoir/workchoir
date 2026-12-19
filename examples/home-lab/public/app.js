@@ -250,7 +250,11 @@ function renderReadiness(readiness) {
 function renderAgentCard(agent) {
   const template = templateFor(agent.roleTemplateId); const squad = state.squads.find((item) => item.id === agent.squadId);
   const status = agent.state || agent.status || 'draft';
-  return el('article', { class: 'agent-card panel' }, el('div', { class: 'agent-card-top' }, el('span', { class: 'role-icon' }, icon(template?.icon || 'people', 22)), tag(labelFor(status), status === 'active' ? 'green' : '')), el('h3', {}, agent.name), el('p', { class: 'agent-role' }, template?.name || agent.roleTemplateId || 'Role pending'), el('p', {}, agent.purpose || 'No purpose recorded.'), el('div', { class: 'agent-card-meta' }, el('span', {}, squad?.name || 'Squad pending'), el('span', {}, runtimeName(agent.runtime?.kind || agent.runtime?.profile || agent.runtime || 'unknown'))), el('div', { class: 'agent-card-actions' }, button('Inspect plan', () => inspectAgent(agent), 'secondary compact', 'shield'), status === 'active' && button('Suspend', async () => { try { await workspaceAction(`/api/agents/${encodeURIComponent(agent.id)}/suspend`, { expectedRevision: agent.revision }, 'Agent suspended.'); } catch (error) { toast(error.message, true); } }, 'quiet compact')));
+  const guideDomain = agent.guideOnly && status === 'active' && projectFor(agent.domainId);
+  const summary = guideDomain
+    ? 'Prepare the guide for ' + guideDomain.name + ' and answer questions with citations.'
+    : agent.purpose || 'No purpose recorded.';
+  return el('article', { class: 'agent-card panel' }, el('div', { class: 'agent-card-top' }, el('span', { class: 'role-icon' }, icon(template?.icon || 'people', 22)), tag(labelFor(status), status === 'active' ? 'green' : '')), el('h3', {}, agent.name), el('p', { class: 'agent-role' }, template?.name || agent.roleTemplateId || 'Role pending'), el('p', {}, summary), el('div', { class: 'agent-card-meta' }, el('span', {}, squad?.name || 'Squad pending'), el('span', {}, runtimeName(agent.runtime?.kind || agent.runtime?.profile || agent.runtime || 'unknown'))), el('div', { class: 'agent-card-actions' }, button('Inspect plan', () => inspectAgent(agent), 'secondary compact', 'shield'), status === 'active' && button('Suspend', async () => { try { await workspaceAction(`/api/agents/${encodeURIComponent(agent.id)}/suspend`, { expectedRevision: agent.revision }, 'Agent suspended.'); } catch (error) { toast(error.message, true); } }, 'quiet compact')));
 }
 function renderAgents(domainId) {
   const agents = domainAgents(domainId);
