@@ -72,6 +72,22 @@ function safeCase(record, store, capacity, compact = false) {
   if (compact) return summary({ ...publicRecord, continuedBy: subsequent?.id, canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), revisionTarget: revisionTarget(record, store) });
   return { ...publicRecord, ...(subsequent ? { continuedBy: subsequent.id } : { canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), canPlan: canPlan(record), revisionTarget: revisionTarget(record, store) }), events: store.events(record.id) };
 }
+// The list may still show a running worker when its Case is ready for review.
+// Read both revisions together and send only the fields needed to request a revision.
+function caseDetail(id, store, capacity) {
+  const detail = safeCase(store.get(id), store, capacity);
+  if (!detail.deliveryPart) return detail;
+  detail.revisionPlan = null;
+  if (detail.continuedBy) return detail;
+  const parent = store.get(detail.deliveryPart.parentId);
+  const target = revisionTarget(parent, store);
+  if (target?.changeId === detail.id && target.changeRevision === detail.revision &&
+      (parent.domainId || parent.projectId) === (detail.domainId || detail.projectId)) {
+    detail.revisionPlan = { id: parent.id, revision: parent.revision, title: parent.title,
+      feedback: parent.feedback, revisionTarget: target };
+  }
+  return detail;
+}
 function json(response, status, value) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(value)); }
 async function body(request, maximum = 40_000) {
   if (!request.headers['content-type']?.startsWith('application/json')) throw new AppError(415, 'content_type', 'Commands require JSON.');
@@ -474,7 +490,7 @@ export async function createWorkChoir(options = {}) {
         const match = pathname.match(/^\/api\/cases\/([a-f0-9-]+)(?:\/(review|recheck|cancel|patch|apply))?$/);
         if (match) {
           const [, id, action] = match;
-          if (request.method === 'GET' && !action) { json(response, 200, safeCase(store.get(id), store, capacity)); return; }
+          if (request.method === 'GET' && !action) { json(response, 200, caseDetail(id, store, capacity)); return; }
           if (request.method === 'GET' && action === 'patch') {
             const record = store.get(id);
             if (!record.evidence) throw new AppError(409, 'no_evidence', 'No review snapshot is available.');

@@ -53,6 +53,8 @@ See [Home Lab's API reference](../examples/home-lab/README.md#local-api) for mut
 
 ## Phased Developer work
 
+For a child change, `GET /api/cases/:id` includes `revisionPlan`. Use this snapshot to offer a plan revision even if the workspace list still shows a running worker. A null value means no revision is available. The host checks both the plan and the current change again on submission. Refresh stale decisions before retrying.
+
 For [an implementation spanning several PRs](../examples/home-lab/README.md#implement-a-specification-in-small-prs), submit a Development Case with `deliveryMode` set to `phased` and `expectedOutcome` set to `implementation`. Display the research, design and ordered file lists before requesting a plan decision. Each linked change requires its own independent review and release authorization.
 
 ```mermaid

@@ -788,6 +788,17 @@ test('revise a blocked change from the UI, preserve its direction and stop for f
 test('a read-only check catches implicit changes in direction before allowing a retry to edit files', { timeout: 60_000 }, async t => {
   const { app, page, remote, errors, button } = await openPhasedChange(t);
   const [original, parent] = app.store.list();
+  // A child can reach review between the workspace poll and the detail request.
+  // Hold the list at the earlier plan state while the Case itself is current.
+  await page.route('**/api/bootstrap', async route => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    for (const item of snapshot.cases || snapshot.changes || []) {
+      if (item.id === parent.id) delete item.revisionTarget;
+    }
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
   await page.getByLabel('Review note').fill('Replace the framework.');
   await button('Review new direction').click();
   assert.equal(await page.getByLabel('Direction for the plan').inputValue(), 'Replace the framework.');

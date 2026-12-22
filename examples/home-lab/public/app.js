@@ -1031,6 +1031,8 @@ function sourceSummary(info, previous) {
 }
 
 function currentPlan(c) {
+  // A null detail result rules out a stale revision target in the workspace list.
+  if (Object.hasOwn(c, 'revisionPlan')) return c.revisionPlan;
   return c.deliveryPart && state.cases.find(item =>
     item.id === c.deliveryPart.parentId && item.revisionTarget?.changeId === c.id && item.revisionTarget.changeRevision === c.revision);
 }
