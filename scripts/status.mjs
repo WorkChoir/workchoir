@@ -12,6 +12,7 @@ const next = {
   unknown: 'Run doctor --all to check readiness.',
   reconciliation_required: 'Verify termination before admitting new work.',
   action_required: 'Check runtime readiness and review Agent activation.',
+  waiting_answer: 'Answer the blocking questions in Home Lab or reject the run.',
   waiting_review: 'Review the prepared work in Home Lab.',
   blocked: 'Inspect the handoff and approved workflow revision.',
   failed: 'Use diagnose --workflow with this run ID.',
@@ -42,9 +43,10 @@ function report(snapshot, view) {
     capacity.next = 'Reservation deadline elapsed or unknown. Verify termination before retrying.';
   }
   const summary = {
-    source: 'journal', view, capacity, pendingCommands: outbox.length,
+    source: 'journal', view, capacity, reservations: (snapshot.executionSlots ?? [slot]).filter(s => s.attemptId).map(s =>
+      ({ ...row('capacity', s), runId: identifier(s.runId) })), pendingCommands: outbox.length,
     totals: { agents: agents.length, environments: environments.length, workflows: domainWorkflows.length,
-      runs: workflowRuns.length, waitingReview: workflowRuns.filter(run => run.status === 'waiting_review').length },
+      runs: workflowRuns.length, waitingReview: workflowRuns.filter(run => ['waiting_review', 'waiting_answer'].includes(run.status)).length },
   };
   const agentRow = item => ({ ...row('agent', item), runtime: runtime(item) });
   const environmentRow = item => ({ ...row('environment', item), runtime: runtime(item), agentId: identifier(item.agentId) });
@@ -65,7 +67,7 @@ function report(snapshot, view) {
         ...(schedule?.dispatchStatus === 'pending' && { next: 'Check schedule delivery with diagnose --workflow.' }),
       };
     });
-    const live = run => ['running', 'queued', 'waiting_review', 'reconciliation_required'].includes(run.status);
+    const live = run => ['running', 'queued', 'waiting_review', 'waiting_answer', 'reconciliation_required'].includes(run.status);
     const runs = [...workflowRuns.filter(live), ...workflowRuns.filter(run => !live(run))];
     return { ...summary, workflows: bounded(workflows), runs: bounded(runs.map(runRow)) };
   }
@@ -82,11 +84,11 @@ function report(snapshot, view) {
     }));
     return { ...summary, blockers: bounded(blockers), failedRuns: bounded(failedRuns), history: bounded(history) };
   }
-  const reviews = workflowRuns.filter(run => run.status === 'waiting_review').map(runRow);
+  const reviews = workflowRuns.filter(run => ['waiting_review', 'waiting_answer'].includes(run.status)).map(runRow);
   return { ...summary, blockers: bounded(blockers), reviews: bounded(reviews) };
 }
 
-function printReport({ capacity, pendingCommands, totals, source, view, ...sections }) {
+function printReport({ capacity, reservations = [], pendingCommands, totals, source, view, ...sections }) {
   console.log('Saved Home Lab journal | Age since last record update');
   function line({ kind, id, state, ageSeconds, next, ...fields }) {
     const age = Number.isFinite(ageSeconds) ? ageSeconds + 's ago' : '';
@@ -95,6 +97,7 @@ function printReport({ capacity, pendingCommands, totals, source, view, ...secti
   }
   if (capacity) {
     line(capacity);
+    for (const other of reservations) if (other.id !== capacity.id) line(other);
     const count = (value, label) => value + ' ' + label + (value === 1 ? '' : 's');
     console.log([count(totals.agents, 'agent'), count(totals.environments, 'environment'), count(totals.workflows, 'workflow'),
       count(totals.runs, 'run'), totals.waitingReview + ' waiting for review', count(pendingCommands, 'pending command')].join(' | '));

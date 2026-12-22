@@ -223,3 +223,48 @@ test('a linked demo ticket reads the current issue and only simulates the review
   assert.deepEqual(plan().outcomes, []);
   assert.deepEqual(app.platformStore.listOutbox(), []);
 });
+
+test('persistent work connects Goal, Idea, worker limits and a reviewed Lesson through Home Lab', async t => {
+  const { app, page, button, field, dialog, input, section, confirm, plan } = await fixture(t);
+  await section('Goals & lessons');
+  await button('Create Goal').click();
+  await input('Desired outcome', 'Grow repeat readership');
+  await input('Measure and approved source', 'Approved aggregate');
+  await input('Target', '150');
+  await input('Review by', new Date(Date.now()+15*86400000).toISOString().slice(0,16));
+  await confirm('Activate Goal');
+  await page.getByText('unmeasured',{exact:true}).waitFor();
+  await button('Record observation').click();
+  await input('Observed value','120');
+  await input('Evidence and time window','Last 28 days');
+  await confirm('Record observation');
+  await button('Check now').click();
+  await confirm('Check now');
+  assert.equal(plan().ideas.length,1);
+  assert.equal(plan().outcomes.length,0);
+  await page.getByRole('link',{name:'Workers',exact:true}).click();
+  await button('Edit limits').click();
+  await field('Concurrent Domains').selectOption('2');
+  await field('Shared provider limit').selectOption('2');
+  await confirm('Save worker limits');
+  await page.getByText('0 of 2 reserved').waitFor();
+  const c=app.store.create({projectId:'fieldnotes', domainId:'fieldnotes', workflowId:'development', executor:'demo',
+    title:'Try a new site', objective:'Preserve existing links.'}, 'example-work-01').record;
+  app.store.update(c.id,{status:'failed',error:'Unknown build tool version.'},'Tool missing');
+  await page.goto(app.url + '/#case/'+c.id);
+  await page.reload();
+  await page.getByRole('link',{name:'Work thread · history & lessons'}).click();
+  await page.getByText('Current path',{exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator('#main').innerText(), /\bfalse\b/);
+  await button('Propose a lesson').click();
+  assert.match(await field('Reusable guidance').inputValue(),/pinned tool/);
+  await confirm('Save for review');
+  await button('Approve lesson').click();
+  await confirm('Approve lesson');
+  await button('Withdraw lesson').click();
+  await confirm('Withdraw lesson');
+  await page.getByText('withdrawn',{exact:true}).waitFor();
+  await page.setViewportSize({width:390,height:844});
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth > globalThis.innerWidth),false);
+});

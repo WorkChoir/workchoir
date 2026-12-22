@@ -222,3 +222,16 @@ test('remote observation validates configured destinations and exact ref respons
   await assert.rejects(adapter.remoteHead({ repository: 'example/project', branch: '../main' }), error => error.code === 'release_branch_invalid');
   await assert.rejects(adapter.remoteHead({ repository: 'example/project', branch: 'main' }), error => error.code === 'release_remote_invalid');
 });
+
+test('retained publication validates the reviewed diff and branch before retrying', async t => {
+  const f = await fixture(t);
+  const input = await accepted(f);
+  const adapter = new GitReleaseAdapter({ run: f.run });
+  const release = await adapter.prepare(input);
+  await adapter.verifyPrepared({ ...input, release });
+  const evidence = { ...input.record.evidence, diff: 'outdated patch' };
+  await assert.rejects(adapter.verifyPrepared({ ...input, record: { ...input.record, evidence }, release }), { code: 'release_patch_mismatch' });
+  await git(release.directory, 'update-ref', 'refs/heads/' + release.branch, input.record.baseCommit);
+  await assert.rejects(adapter.verifyPrepared({ ...input, release }), { code: 'release_commit_changed' });
+  assert.equal(f.calls.filter(call => call.args.includes('push')).length, 0);
+});

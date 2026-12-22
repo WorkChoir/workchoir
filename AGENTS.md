@@ -7,7 +7,7 @@
 - **Workflow contracts and handoffs** are defined in `lib/domain-workflows.mjs`. For dispatch and artifact collection, see `lib/workflow-engine.mjs`.
 - **Editorial handoffs** from a proposal to a Developer Case, publication checks and social drafts live in `lib/editorial.mjs`.
 - **GitHub releases and PR monitoring** start in `lib/release.mjs`. See `lib/git-release.mjs` for Git operations, `lib/github-release.mjs` for GitHub calls and `lib/reconciliation.mjs` for local sync after merge.
-- **Work history** links runs, Cases and PRs in `lib/trace.mjs`.
+- **Work history** links runs, Cases and PRs in `lib/trace.mjs`. Thread views use `lib/work-threads.mjs`. Goals and reviewed Lessons use `lib/persistence.mjs`. Shared worker limits live in `lib/execution-capacity.mjs`.
 - **Code review** uses `CODING_STANDARDS.md`.
 - **Source exports** follow `release.md` and the allowlist in `release-manifest.json`.
 - **Product capabilities** and simulation limits are in `domain-examples/README.md`.

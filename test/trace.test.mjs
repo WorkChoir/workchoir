@@ -129,3 +129,14 @@ test('invalid selectors and missing journals report safe errors without initiali
   assert.equal(bad.status, 2);
   assert.doesNotMatch(bad.stderr, /private/);
 });
+
+test('Developer questions appear in traces without revealing the worker message', t => {
+  const { cases, create, trace } = fixture(t);
+  const id = create({ deliveryPart: { parentId: 'plan' }, context: 'project-work' });
+  for (const failureCode of ['no_change', 'agent_failed']) {
+    cases.update(id, { status: 'failed', stage: 2, failureCode, summary: 'WORKCHOIR_BLOCKED — private question' });
+    const result = trace({ case: id });
+    assert.equal(result.stages[0].status, failureCode === 'no_change' ? 'waiting_answer' : 'failed');
+    assert.doesNotMatch(JSON.stringify(result), /private question/);
+  }
+});

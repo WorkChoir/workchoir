@@ -158,6 +158,8 @@ test('disabled projects, non-development work and changed reviewed bytes cannot 
   const roleResult = await otherRole.api(`/api/cases/${otherRole.id}/release`, 'POST', otherRole.command());
   assert.equal(roleResult.status, 409); assert.equal(roleResult.body.error.code, 'release_not_approved'); assert.equal(otherRole.calls.length, 0);
   const changed = await fixture(t); await reviewedCase(changed);
+  assert.deepEqual(changed.calls.map(call => call.name), ['getBase']); // review checked freshness
+  changed.calls.length = 0;
   await writeFile(join(changed.current().checkoutPath, 'README.md'), '# Unreviewed replacement\n');
   const changedResult = await changed.api(`/api/cases/${changed.id}/release`, 'POST', changed.command());
   assert.equal(changedResult.status, 409); assert.equal(changedResult.body.error.code, 'evidence_changed'); assert.equal(changed.calls.length, 0);

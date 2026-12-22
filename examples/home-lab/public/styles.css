@@ -62,6 +62,10 @@ button, input, select, textarea, a, summary, pre { outline-offset: 4px; }
 .sidebar-bottom p { font-family: var(--serif); font-size: 12px; color: #87937c; margin-top: 8px; font-style: italic; }
 .sidebar-version { border-top: 1px solid #3c4435; display: flex; justify-content: space-between; margin-top: 20px; padding-top: 13px; color: #78866c; font-size: 8px; letter-spacing: 1.3px; }
 .workspace { margin-left: 238px; width: calc(100% - 238px); min-width: 0; display: flex; flex-direction: column; }
+#connection-warning {
+  position: sticky; top: 0; z-index: 9; display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 10px; padding: 14px 24px; background: #ffecda; color: #57371b;
+}
 .topbar { height: 78px; padding: 0 46px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .breadcrumbs { display: flex; align-items: center; gap: 14px; font-size: 11px; }
 .breadcrumb-root { color: #8e9587; }
@@ -488,7 +492,7 @@ select { padding-right: 30px; }
 .artifact-list code { display: block; overflow-wrap: anywhere; font-size: 10px; color: #718067; margin-top: 4px; }
 .text-artifact { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 550px; overflow-y: auto; background: #f5f7ef; padding: 18px; font: 12px/1.8 var(--sans); }
 .workflow-review-list { margin-bottom: 20px; }
-.status-waiting_review { color: #786322; background: #f5efd8; }
+.status-waiting_answer, .status-waiting_review { color: #786322; background: #f5efd8; }
 .status-blocked, .status-reconciliation_required, .status-action_required { color: #914e30; background: #f6e8df; }
 .status-draft, .status-rejected { color: #736186; background: #edeaf5; }
 @media (max-width: 1180px) {
@@ -720,3 +724,63 @@ select { padding-right: 30px; }
 .decision-receipt blockquote { margin: 12px 0 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-panel summary { cursor: pointer; color: var(--green); line-height: 1.6; }
 @media (max-width: 700px) { .article-route { grid-template-columns: 1fr; } }
+
+/* Developer source, delivery and recovery */
+.segmented-control { flex-wrap: wrap; max-width: 100%; }
+.segmented-control button { color: #536147; }
+.attempt-panel { border-left: 4px solid var(--green); margin-bottom: 18px; padding: 18px 22px; overflow-wrap: anywhere; }
+.attempt-panel.attention, .source-summary.needs-check { border-color: #bf8737; background: #fff9ec; }
+.attempt-title, .source-heading, .continuation-actions, .module-pin, .continuation-link {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.attempt-title h3 { margin: 0 auto 0 0; font: 20px/1.3 var(--serif); }
+.attempt-title span, .source-heading span, .module-pin { font-size: 12px; }
+.attempt-panel p, .source-summary p { margin: 7px 0; }
+.attempt-panel p { white-space: pre-wrap; }
+.source-summary { border: 1px solid #c8d8ba; border-radius: 7px; padding: 12px 14px; background: #f5f8ee; font-size: 13px; overflow-wrap: anywhere; }
+.source-summary:not(:first-child), .attempt-panel .source-summary, .module-pin, .source-box > button { margin-top: 9px; }
+.source-box:empty, .continuation-actions:empty { display: none; }
+.delivery-actions { border: 0; padding: 0; margin: 0; min-width: 0; }
+.source-box { min-width: 0; font-size: 13px; }
+.continuation-actions, .continuation-link { margin-top: 12px; }
+.continuation-link { width: fit-content; color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.delivery-steps { display: grid; grid-template-columns: repeat(7, 1fr); list-style: none; padding: 0; gap: 4px; margin: 18px 0; }
+.delivery-steps li { padding: 10px 4px; display: flex; align-items: center; gap: 6px; border-top: 3px solid var(--border); color: #646d5e; font-size: 12px; }
+.delivery-steps li span { flex: 0 0 21px; height: 21px; display: grid; place-items: center; background: #e8ebdf; border-radius: 50%; }
+.delivery-steps .done, .delivery-steps .active { border-color: var(--green); color: var(--green); }
+.delivery-steps .done span { background: var(--green); color: white; }
+.delivery-steps .active, .delivery-steps .attention { font-weight: 650; color: var(--ink); }
+.delivery-steps .active span { background: var(--lime); }
+.delivery-steps .attention { border-color: #bf8737; }
+.delivery-steps .attention span { background: #ffe4ab; }
+@media (max-width: 1080px) {
+  .delivery-steps li { flex-direction: column; text-align: center; }
+}
+@media (max-width: 600px) {
+  .delivery-steps { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .delivery-steps li { font-size: 11px; }
+  .attempt-panel { padding: 14px; }
+  .attempt-title h3 { flex-basis: 100%; }
+}
+
+.delivery-phases { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.delivery-section { padding: clamp(14px, 3vw, 24px); margin-bottom: 16px; overflow-wrap: anywhere; }
+.delivery-page .attempt-title h1 { margin: 0 auto 0 0; font: 32px/1.2 var(--serif); overflow-wrap: anywhere; }
+.delivery-section h2 { margin: 0 auto 4px 0; font: 22px/1.25 var(--serif); }
+.delivery-section .result-text { white-space: pre-wrap; line-height: 1.65; }
+.delivery-section .long-plan-text { max-height: 55vh; overflow-y: auto; padding-inline-end: 10px; }
+.delivery-section.attempt-panel { margin-top: 18px; }
+.delivery-section.attempt-panel .button { margin-block: 6px 12px; }
+.delivery-section summary { cursor: pointer; color: var(--green); font-weight: 600; }
+.scope-paths { display: flex; gap: 6px; flex-wrap: wrap; margin-block: 10px; }
+.scope-paths code { padding: 4px 8px; border-radius: 4px; background: #edf0e7; color: #425539; overflow-wrap: anywhere; font-size: 12px; }
+.change-list { padding-left: 22px; margin-bottom: 0; }
+.change-list li { border-top: 1px solid var(--border); padding: 16px 0 8px 6px; }
+.change-list li::marker { color: var(--green); font-weight: 700; }
+.status-design_review, .status-delivery_paused { background: #f5efd8; color: #745918; }
+.status-implementing, .status-delivered { background: #e1efda; color: #365634; }
+@media (max-width: 650px) {
+  .delivery-phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .delivery-phases li { flex-direction: row; }
+  .delivery-section .button { white-space: normal; height: auto; }
+}

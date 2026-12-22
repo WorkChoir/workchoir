@@ -196,7 +196,14 @@ test('Temporal resumes an owner-review wait on a new Worker without repeating co
   const { Worker, bundleWorkflowCode } = await import('@temporalio/worker');
   const env = await TestWorkflowEnvironment.createLocal(); t.after(() => env.teardown());
   const f = await fixture(t); let calls = 0;
-  const runtime = writer(async () => { calls++; });
+  let clarification;
+  const runtime = writer(async input => {
+    calls++;
+    if (calls === 1) {
+      await writeFile(join(input.outputPath, 'result.json'), JSON.stringify({ ...output,
+        openQuestions: [{ question: 'Which audience?', blocking: true }] }));
+    } else clarification = JSON.parse(await readFile(join(input.contextPath, 'context.json'), 'utf8')).clarification;
+  });
   const activities = createWorkflowActivities({ ...f, runtime });
   const taskQueue = `test-${f.run.id}`;
   const workflowBundle = await bundleWorkflowCode({ workflowsPath: fileURLToPath(new URL('../lib/temporal/workflows.cjs', import.meta.url)) });
@@ -205,12 +212,22 @@ test('Temporal resumes an owner-review wait on a new Worker without repeating co
   await first.runUntil(async () => {
     handle = await env.client.workflow.start('domainWorkflow', { workflowId: f.run.engineWorkflowId, taskQueue, args: [{ runId: f.run.id }] });
     const deadline = Date.now() + 20000;
+    while (f.service.getRun(f.run.id).status !== 'waiting_answer') {
+      assert.ok(Date.now() < deadline, 'workflow did not wait for an answer');
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const question = f.service.getRun(f.run.id);
+    assert.equal(calls, 1);
+    f.service.review(question.id, { expectedRevision: question.revision, actionDigest: question.reviewDigest,
+      choice: 'rework', note: 'Address new contributors.' });
+    await handle.signal('reviewChanged');
     while (f.service.getRun(f.run.id).status !== 'waiting_review') { assert.ok(Date.now() < deadline, 'workflow did not reach review'); await new Promise(resolve => setTimeout(resolve, 20)); }
   });
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
+  assert.deepEqual(clarification, { questions: ['Which audience?'], answer: 'Address new contributors.' });
   const waiting = f.service.getRun(f.run.id);
   f.service.review(waiting.id, { expectedRevision: waiting.revision, actionDigest: waiting.reviewDigest, choice: 'accept' });
   const second = await Worker.create({ connection: env.nativeConnection, taskQueue, workflowBundle, activities });
   const final = await second.runUntil(async () => { await handle.signal('reviewChanged'); return handle.result(); });
-  assert.equal(final.status, 'accepted'); assert.equal(calls, 1);
+  assert.equal(final.status, 'accepted'); assert.equal(calls, 2);
 });

@@ -2,7 +2,7 @@ import { backlogView } from './planning.js';
 import { lifecycleView } from './lifecycle.js';
 import { guideView } from './guide.js';
 
-const views = { domain: 'Overview', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Guide' };
+const views = { domain: 'Overview', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Guide', goals: 'Goals & lessons' };
 export function domainTabs(el, domainId, current) {
   return el('nav', { class: 'domain-tabs', 'aria-label': 'Domain sections' },
     Object.entries(views).map(([view, title]) => el('a', { href: '#' + view + '/' + encodeURIComponent(domainId),
@@ -112,13 +112,14 @@ export function workspacePage(ui, domain, view) {
       return;
     }
     try {
-      const [plan, extra, documentation] = await Promise.all([api(path + 'planning'), guide ? api(path + 'guide') : null,
+      const [plan, extra, documentation] = await Promise.all([api(path + (view === 'goals' ? 'persistent' : 'planning')), guide ? api(path + 'guide') : null,
         guide ? api(path + 'documentation') : null]);
       if (request !== sequence || !root.isConnected) return;
       const next = JSON.stringify([plan, extra, documentation]);
       if (quiet && !force && signature === next) return;
       signature = next;
-      const draw = { backlog: backlogView, lifecycles: lifecycleView, guide: guideView }[view];
+      const goalsView = view === 'goals' ? (await import('./persistent.js')).goalsView : null;
+      const draw = { backlog: backlogView, lifecycles: lifecycleView, guide: guideView, goals: goalsView }[view];
       // Re-render when sources change so withdrawn passages disappear. Restore
       // only the owner's inputs, never the previous answer or source content.
       const inputs = quiet ? [...body.querySelectorAll('input[type=search], .doc-chat input[type=checkbox], .plan-filters select, select[aria-label="Starting point"]')]

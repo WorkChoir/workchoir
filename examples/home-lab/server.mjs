@@ -5,7 +5,7 @@ import { demoProjects, productExamples } from './catalog.mjs';
 
 const assets = new Map([['/', new URL('./public/index.html', import.meta.url)]]);
 assets.set('/workchoir.svg', new URL('../../docs/workchoir.svg', import.meta.url));
-for (const name of ['app.js', 'styles.css', 'workspace.js', 'planning.js', 'guide.js', 'documentation.js',
+for (const name of ['app.js', 'persistent.js', 'delivery.js', 'work-graph.js', 'work-graph.css', 'graph-model.js', 'styles.css', 'workspace.js', 'planning.js', 'guide.js', 'documentation.js',
   'lifecycle.js', 'workspace.css', 'documentation.css']) {
   assets.set('/' + name, new URL('./public/' + name, import.meta.url));
 }

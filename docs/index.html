@@ -6,27 +6,32 @@
 <title>Get started · WorkChoir</title>
 <meta name="description" content="Build a local workspace with an agent, an evidence check and a decision for a person. A practical WorkChoir tutorial for builders.">
 <link rel="icon" href="workchoir.svg" type="image/svg+xml">
-<link rel="stylesheet" href="site.css">
-<script src="site.js" defer></script>
+<link rel="stylesheet" href="site.css?v=0.2.0">
+<script src="site.js?v=0.2.0" defer></script>
 </head>
 <body>
 <a class="skip" href="#step-1">Skip to instructions</a>
 <header><div class="wrap bar">
 <a class="word" href="#top"><img src="workchoir.svg" alt="" width="44" height="42">WorkChoir</a>
-<nav aria-label="Primary"><a href="#step-1">Get started</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
+<nav aria-label="Primary"><a href="workflows.html">Workflows</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
 </div></header>
 <main id="top">
 <div class="intro"><div class="wrap hero"><div>
-<div class="eyebrow"><span class="dot"></span>Open source · Apache 2.0</div>
+<div class="eyebrow"><span class="dot"></span>WorkChoir 0.2.0 · Apache 2.0</div>
 <h1>Build your first<br>agent workflow.</h1>
-<p>Give an agent a clear task. Decide what proof you need. Keep the final call with a person.</p>
-<a class="start" href="#step-1">Start the tutorial <span>↓</span></a>
+<p>Start with a decision at a community library. Then follow the work across agents, reviews and releases in Home Lab.</p>
+<div class="actions"><a class="start" href="#step-1">Start the tutorial <span>↓</span></a><a href="workflows.html">What’s new in 0.2.0 →</a></div>
 </div>
 <div class="sheet"><div class="line"><span>Community library</span><span class="flag">Needs review</span></div>
 <p class="question">When do we close on Saturday?</p>
 <div class="notices"><div>Door sign<strong>2 pm</strong></div><div>Newsletter<strong>4 pm</strong></div></div>
 <div class="line decision"><img alt="" src="workchoir.svg" width="38" height="36"><span><strong>Hours researcher</strong><small>Flag the conflict for the owner</small></span></div>
 </div></div></div>
+<nav class="wrap routes" aria-label="Explore WorkChoir">
+<a href="workflows.html#delivery"><span>01 · Developer</span>Review a plan and its PRs ↗</a>
+<a href="workflows.html#goals"><span>02 · Goals</span>Follow an outcome over time ↗</a>
+<a href="workflows.html#workers"><span>03 · Workers</span>Try two Domains at once ↗</a>
+</nav>
 <div class="wrap content">
 <aside><nav aria-label="Tutorial steps"><strong>On this page</strong>
 <a href="#step-1"><b>01</b>Install from source</a>
@@ -36,6 +41,7 @@
 <a href="#step-5"><b>05</b>Make it your own</a>
 <a href="#step-6"><b>06</b>Connect a live Agent</a>
 <a href="#step-7"><b>07</b>Run and review</a>
+<a href="#next"><b>↗</b>Next steps</a>
 <a href="#help"><b>?</b>Troubleshooting</a>
 </nav></aside>
 <article>
@@ -95,19 +101,22 @@ WORKCHOIR_TUTORIAL_TEMPORAL_ADDRESS=127.0.0.1:7233 npm run tutorial</code></pre>
 <p>Wait for the coordinator to be ready. Reopen <strong>Hours researcher → Inspect plan</strong>. Check the two capabilities, provider, runtime and output boundary. Resolve any blockers before choosing <strong>Activate reviewed plan</strong>. Only continue when the Agent is active.</p>
 </section>
 <section id="step-7"><span class="step">07 / 07</span><h2>Run once, then review</h2>
-<p>In Community library choose <strong>Create workflow</strong>. Name it <em>Check visitor information</em>. Remove the prefilled editorial and social steps. Keep one step assigned to Hours researcher and the final owner review.</p>
-<p>Set the required field to <code>summary</code>, maximum topics to zero and grant only <code>context.read</code> and <code>artifact.write</code>. Clear the suggested source URLs, leave the schedule off and enter this synthetic task.</p>
+<p>In Community library choose <strong>Create workflow</strong>. Keep <strong>One Agent and owner review</strong> as the starting point. Name it <em>Check visitor information</em>. Set the objective to <em>Identify conflicting opening hours for owner review</em>.</p>
+<p>Select <strong>Hours researcher</strong> for the single Agent step. Keep <code>summary</code> as the required field, set maximum topics to zero and grant only <code>context.read</code> and <code>artifact.write</code>. Paste this into the step instructions.</p>
 <div class="code"><pre><code>The door sign says Saturday 10–14.
 The newsletter says Saturday 10–16.
 Summarize the conflict. Ask one question for the owner.
 Do not infer the correct time or publish anything.</code></pre><button type="button" class="copy" hidden>Copy</button></div>
-<p>Review the diagram and permissions. Choose <strong>Activate reviewed workflow</strong>, then <strong>Run now</strong>. Inspect the output and request rework if it chose a time without evidence. Accepting a summary records your decision. It does not publish an update or close a Case.</p>
+<p>Leave the public sources empty and the schedule off. Check the time and rework limits, then review the diagram and permissions. Choose <strong>Activate reviewed workflow</strong>, then <strong>Run now</strong>. Inspect the output and request rework if it chose a time without evidence. Accepting a summary records your decision. It does not publish an update or close a Case.</p>
 <p>To connect this workflow to a Case, add the activated workflow to the comparison stage in a new Lifecycle version. Select that version for the next Idea. Existing Cases keep their original version.</p>
 <p>When finished, stop the tutorial and run <code>docker compose -f deployment/compose.temporal.yml stop</code> on the dedicated deployment. Scheduled work needs the server and coordinator running.</p>
 </section>
+<section id="next"><span class="step">Next steps</span><h2>Keep the work moving</h2>
+<p>Explore <a href="workflows.html">the workflow guide</a> to follow a blocked change, approve reusable lessons and try different worker limits. To adapt this example, read the <a href="https://github.com/WorkChoir/workchoir/tree/main/examples">example folders</a> and the <a href="https://github.com/WorkChoir/workchoir/blob/main/CHANGELOG.md">upgrade notes</a>.</p></section>
 <section id="help"><span class="step">HELP</span><h2>Troubleshooting</h2>
 <details><summary>Port 4320 is busy</summary><p>Use <code>WORKCHOIR_TUTORIAL_PORT=4322 npm run tutorial</code> and open the printed URL. A second process cannot share a locked data directory.</p></details>
-<details><summary>My Agent cannot start</summary><p>The draft works without a worker. For a live run check the coordinator, sandbox readiness and provider sign-in. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">runtime guide</a>. A queued run is waiting for a worker.</p></details>
+<details><summary>Where are my existing Domains?</summary><p>The tutorial uses <code>.workchoir/tutorial</code>. Home Lab uses <code>.home-lab</code> by default. Check which server, configuration and data directory you started. For an existing installation, reopen its original launcher with the original state path. Avoid starting another server against the same directory.</p></details>
+<details><summary>My Agent cannot start</summary><p>The draft works without a worker. For a live run check the coordinator, sandbox readiness and provider sign-in. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">runtime guide</a>. Open <a href="workflows.html#workers">Workers</a> and the Case graph to see what is occupying capacity or blocking the queue.</p></details>
 <details><summary>How can I contribute?</summary><p>Try the tutorial on a new setup and describe the first confusing step. <a href="https://github.com/WorkChoir/workchoir/issues/new/choose">Open a report</a> with synthetic data or read the <a href="https://github.com/WorkChoir/workchoir/blob/main/CONTRIBUTING.md">contributor guide</a>. Send security concerns through <a href="https://github.com/WorkChoir/workchoir/blob/main/SECURITY.md">private reporting</a>.</p></details>
 </section>
 </article></div></main>

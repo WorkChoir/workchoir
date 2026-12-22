@@ -33,6 +33,8 @@ test('designer handoff produces a separately reviewable Developer patch without 
     if (attack === 'result-symlink') await symlink(protectedFile, join(options.outputPath, 'result.json'));
     else if (attack === 'result-hardlink') await link(protectedFile, join(options.outputPath, 'result.json'));
     else await writeFile(join(options.outputPath, 'result.json'), JSON.stringify({ status: 'completed', summary: 'Trimmed the name. Application tests still need independent validation.', artifacts: [] }));
+    if (attack === 'question') await writeFile(join(options.outputPath, 'result.json'), JSON.stringify({
+      status: 'partial', summary: 'Waiting for a decision.', openQuestions: [{ question: 'Which audience?', blocking: true }], artifacts: [] }));
     if (attack === 'review-symlink') await symlink(protectedFile, join(options.outputPath, 'development-review.md'));
     return { code: 0 };
   } };
@@ -47,6 +49,12 @@ test('designer handoff produces a separately reviewable Developer patch without 
   assert.equal(store.list().length, 1);
   await assert.rejects(prepare(args), { code: 'code_attempt_exists' }); assert.equal(executions, 1);
   await assert.rejects(prepare({ ...args, agent: { ...args.agent, roleTemplateId: 'designer', capabilities: ['context.read', 'artifact.write'] } }), { code: 'capability_denied', executionStopped: true });
+  attack = 'question';
+  const incomplete = join(dataDir, 'incomplete');
+  await mkdir(incomplete);
+  const blocked = await prepare({ ...args, outputPath: incomplete, attempt: { id: 'question' } });
+  assert.equal(store.get(blocked.preparedCaseId).status, 'failed');
+  assert.ok(store.get(blocked.preparedCaseId).evidence.checks.some(c => c.independent && c.status === 'fail'));
   for (const kind of ['result-symlink', 'result-hardlink', 'review-symlink']) {
     await t.test(`rejects ${kind} without following or overwriting host files`, async () => {
       attack = kind;

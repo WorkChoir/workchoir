@@ -12,7 +12,7 @@ function fakeRun(calls, unsupported = false) {
   return async (command, args) => {
     calls.push([command, ...args]);
     if (args.join(' ') === '--help') return { code: 0, stdout: '--no-daemon --ask-for-approval' };
-    if (args.join(' ') === 'exec --help') return { code: 0, stdout: unsupported ? '--json' : '--ignore-user-config --ephemeral --json --sandbox --disable --config --cd' };
+    if (args.join(' ') === 'exec --help') return { code: 0, stdout: unsupported ? '--json' : '--ignore-user-config --ephemeral --json --output-schema --sandbox --disable --config --cd' };
     if (args.join(' ') === 'features list') return { code: 0, stdout: ['apps', 'plugins', 'hooks', 'browser_use', 'browser_use_external', 'computer_use', 'multi_agent', 'shell_snapshot'].map(feature => `${feature} stable true`).join('\n') };
     return { code: 0, stdout: 'PRIVATE_DIAGNOSTIC_MARKER' };
   };

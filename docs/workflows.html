@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Follow the work · WorkChoir 0.2.0</title>
+<meta name="description" content="A hands-on Home Lab guide to work graphs, reviewed pull requests, Goal checks, approved lessons and shared worker limits.">
+<link rel="icon" href="workchoir.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css?v=0.2.0">
+<script src="site.js?v=0.2.0" defer></script>
+</head>
+<body>
+<a class="skip" href="#thread">Skip to guide</a>
+<header><div class="wrap bar">
+<a class="word" href="./"><img src="workchoir.svg" alt="" width="44" height="42">WorkChoir</a>
+<nav aria-label="Primary"><a href="./#step-1">Get started</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
+</div></header>
+<main id="top">
+<div class="intro"><div class="wrap hero"><div>
+<div class="eyebrow"><span class="dot"></span>What’s new · 0.2.0</div>
+<h1>Follow the work<br>across reviews.</h1>
+<p>The library wants to publish accurate hours. One change has merged. The next needs a decision. See how a different answer changes the plan.</p>
+<div class="actions"><a class="start" href="#thread">Open the guide <span>↓</span></a><a href="./">First time here? →</a></div>
+</div>
+<div class="sheet example">
+<div class="line"><span>Library website</span><span class="flag">Simulation</span></div>
+<ol class="track">
+<li><strong>Confirm Saturday hours</strong><small>Owner confirmed 2 pm</small></li>
+<li><strong>Change 1 · Store the hours</strong><small>Pull request merged</small></li>
+<li class="current"><strong id="stage">Change 2 · Show the hours</strong><small id="status">Blocked · Which page should show them?</small></li>
+</ol>
+<div class="choices" aria-label="Try a decision" role="group">
+<button type="button" data-path="answer" aria-pressed="false">Answer</button>
+<button type="button" data-path="revise" aria-pressed="false">Revise plan</button>
+<button type="button" data-path="reset" aria-pressed="true">Reset</button>
+</div>
+<p class="result" aria-live="polite" id="effect">Try either decision. This example runs in your browser and leaves your workspace untouched.</p>
+</div></div></div>
+<div class="wrap content">
+<aside><nav aria-label="Guide sections"><strong>In this guide</strong>
+<a href="#thread"><b>01</b>Read a work graph</a>
+<a href="#delivery"><b>02</b>Deliver in changes</a>
+<a href="#recover"><b>03</b>Resolve a blocker</a>
+<a href="#handoff"><b>04</b>Hand off a draft</a>
+<a href="#goals"><b>05</b>Check a Goal</a>
+<a href="#lessons"><b>06</b>Review a Lesson</a>
+<a href="#workers"><b>07</b>Manage capacity</a>
+<a href="#setup"><b>08</b>Run the examples</a>
+</nav></aside>
+<article>
+<p class="lead">What started this work? What’s waiting? Who decides next?</p>
+<p>Home Lab is the example interface for WorkChoir. A Domain holds a backlog of Ideas. Select one to start a Case. Its Lifecycle defines which stages need evidence, an owner or a review. A workflow describes how agents help with a stage. You can finish a workflow while the Case still needs a decision.</p>
+<section id="thread"><span class="step">01 / 08</span><h2>Read a work graph</h2>
+<p>Choose <strong>All work → Work graphs</strong> and filter by Domain or status. Each row groups connected work. Select a step to see its prerequisites, worker, checks and attempts. <strong>Focus current</strong> jumps to a blocker, review or active step. Open its record to act.</p>
+<p>In a Case, choose <strong>Work thread · history &amp; lessons → Permanent link</strong>. Save that link when you expect work to continue across days. It follows linked retries and revised plans, keeping earlier merges in view. Copying an old brief to start unrelated work gives it a separate history.</p>
+<p>For more context, open <strong>Guide → Add source</strong>. Select tracked files, an uploaded folder or work and decisions. The Guide can show an architecture map and a sequence diagram. Ask a question and open its numbered citations. If the handbook and the implementation disagree, choose <strong>Propose correction</strong> or <strong>Create idea</strong> to keep the discrepancy visible.</p>
+<p class="ok"><strong>Try it</strong> Use the simulation above. Watch which steps stay complete when you change the plan. Opening an actual graph is read-only.</p></section>
+<section id="delivery"><span class="step">02 / 08</span><h2>From a specification to sequential PRs</h2>
+<p>This route needs a live Development repository with Codex and GitHub release enabled. Use a disposable repository for a first experiment. The <a href="https://github.com/WorkChoir/workchoir/tree/main/examples/home-lab">Home Lab manual</a> covers permissions and setup.</p>
+<ol class="path">
+<li><strong>Describe the outcome.</strong> In New work, choose Working implementation and Research → design review → sequential PRs. Use Add files or Add folder to attach your specification. Review the selected paths before starting. Check the GitHub base, local changes and dependency availability.</li>
+<li><strong>Start research and design.</strong> Two read-only Codex sessions produce findings, decisions and one to eight ordered changes. Review the paths and tests. Request a revised design if the scope is wrong.</li>
+<li><strong>Approve plan and prepare first change.</strong> A fresh session prepares just that change. Inspect its patch, evidence and checks. Plan approval permits preparation of the sequence. Each patch still needs review.</li>
+<li><strong>Commit and open PR.</strong> This action can write to GitHub. Draft PR and manual merge are the defaults. Optional automatic merge requires passing checks and GitHub eligibility on the reviewed head. Missing checks block it.</li>
+<li><strong>Verify the result.</strong> Once GitHub confirms the merge, the next child checks that updated <code>main</code> includes it. After the last merge, verify the rollout or published page in its own Lifecycle stage.</li>
+</ol>
+<p>Keep the host running for PR monitoring. Bookmarks, owner reviews and CI waits consume no model slot.</p></section>
+<section id="recover"><span class="step">03 / 08</span><h2>Recover without losing the decision</h2>
+<p>Open the blocked record from the graph. The available controls depend on its evidence and whether publication has started.</p>
+<details open><summary>The worker needs an answer</summary><p>Choose <strong>Answer Developer</strong>, answer the specific question, then <strong>Answer and retry change</strong>. A read-only scope check decides whether a new attempt fits the approved plan. If the change is still in scope, a fresh worker can start. Both sessions use quota.</p></details>
+<details><summary>The original design no longer fits</summary><p>For example, the library now needs one live calendar for all branches. Choose <strong>Revise whole plan</strong>, check your direction and start research and design again. Starting the revision retires the stopped plan and its open change. Earlier merges stay in place. Review the new design before implementation.</p></details>
+<details><summary>The patch is too large to review</summary><p>When available, <strong>Recheck saved work</strong> repeats review checks on the retained change without starting a worker or approving it. If the patch still exceeds the limit, reduce the scope.</p></details>
+<details><summary>The base changed or a PR is missing</summary><p>For a moved base, select <strong>Check source</strong> and review <strong>Refresh against main</strong>. Review the refreshed patch again. For an uncertain push with a retained commit, <strong>Retry publication</strong> checks the approved patch, saved commit and remote state. Read the proposed action before confirming. It may link an existing PR.</p></details></section>
+<section id="handoff"><span class="step">04 / 08</span><h2>Hand off a draft across roles</h2>
+<p>Use <strong>Create workflow</strong> to start with one Agent, a two-Agent handoff or a research and content sequence. Set an objective. Review each role’s permissions, sources and output. A Designer can provide a specification and mockup to a Developer. The receiving Agent uses its own permissions.</p>
+<p>Manual is the default. Set up to 1,200 seconds per step and two rework cycles. An answer to a blocking question uses one cycle. Review the diagram before activation. A weekly schedule needs a timezone and a running Temporal coordinator.</p>
+<p>For a configured publication site, research can suggest up to three topics. Keep each as an Idea. Choose one and use <strong>Assign article</strong> in its writing stage. Review the Developer’s patch and authorize any release separately. Once the observer verifies the public page against the accepted article, the selected manager can prepare X and LinkedIn drafts. Review both. Home Lab has no social publisher.</p></section>
+<section id="goals"><span class="step">05 / 08</span><h2>Check an ongoing Goal</h2>
+<p>The library has six public notices. How many still show confirmed hours? A Goal can track that count across individual Cases.</p>
+<ol><li>In the Domain, open <strong>Goals &amp; lessons → Create Goal</strong>. Set a target of six, a review date and an aggregate source such as the weekly notice audit.</li>
+<li>Choose <strong>Record observation</strong>. Enter four verified notices and the measurement window. Without an observation the value stays unknown.</li>
+<li>Choose <strong>Check now</strong>. A shortfall can create or update an Idea. You decide whether to start a Case. The default journal check uses no model. An optional approved research workflow can consume quota.</li></ol>
+<p><strong>Schedule one check</strong> needs Temporal. You can permit new evidence to bring it forward or allow a single follow-up after 24 hours. Each Goal allows one pending check and two checks per rolling seven days. A timer cannot schedule another timer. Pausing discards the pending check.</p></section>
+<section id="lessons"><span class="step">06 / 08</span><h2>Decide what another Case can reuse</h2>
+<p>In the thread, choose <strong>Propose a lesson</strong>. A useful rule for the Researcher might be “Check the dated holiday calendar before comparing regular hours.” Remove identifying details. Review, edit, approve or decline it in <strong>Goals &amp; lessons</strong>.</p>
+<p>Only approved Lessons can accompany new briefs for that role in that Domain. Up to eight current Lessons are included. Approval expires after 90 days. <strong>Withdraw lesson</strong> stops future reuse. Earlier records keep the evidence used at the time.</p></section>
+<section id="workers"><span class="step">07 / 08</span><h2>See why a worker is waiting</h2>
+<p>Open <strong>Workers → Edit limits</strong>. Both limits default to one. For two independent Domains, set both <strong>Concurrent Domains</strong> and <strong>Shared provider limit</strong> to two. One Domain can run one model job at a time. Work targeting the same bound repository also runs in sequence.</p>
+<div class="try">
+<strong>Try a shared provider limit</strong>
+<p>Two Domains have work ready in separate repositories. The Domain limit is two. Change the provider limit in this simulation.</p>
+<div class="choices" role="group" aria-label="Simulated provider limit"><button type="button" data-limit="1" aria-pressed="true">1 worker</button><button type="button" data-limit="2" aria-pressed="false">2 workers</button></div>
+<div class="slots" aria-live="polite">
+<div>Library · Verify notices<strong>Running</strong></div>
+<div>Archive · Check dates<strong id="archive">Waiting for provider</strong></div>
+<div>Library · Update guide<strong>Waiting for Library</strong></div>
+</div></div>
+<p><strong>Pause new model work</strong> lets existing jobs finish. <strong>Stop model workers</strong> requests cancellation too. An uncertain stop keeps its slot. Monitor previously authorized GitHub actions separately. These controls cannot recall a sent request.</p></section>
+<section id="setup"><span class="step">08 / 08</span><h2>Run the examples</h2>
+<p>From the root of a fresh <a href="https://github.com/WorkChoir/workchoir">source checkout</a> with Git and Node.js 22.13 or later, start the five synthetic Domains.</p>
+<div class="code"><pre><code>npm ci --ignore-scripts
+npm start</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Open <a href="http://127.0.0.1:4318/">Home Lab</a>. For the library instead, follow the <a href="./#step-1">tutorial</a>. For an existing installation, first read the <a href="https://github.com/WorkChoir/workchoir/blob/main/CHANGELOG.md">backup and upgrade notes</a>.</p>
+<p>This experimental release is for one local owner. Live Domain role workflows use <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">Docker microVMs with Codex</a> and <a href="https://github.com/WorkChoir/workchoir/tree/main/deployment">Temporal</a>. Standalone Developer work has a separate local Codex adapter. The examples also show <a href="https://github.com/WorkChoir/workchoir/tree/main/examples">how to build your own UI</a>.</p></section>
+</article></div></main>
+<footer><div class="wrap bar"><strong>WorkChoir</strong><a href="https://github.com/WorkChoir/workchoir/blob/main/LICENSE">Apache-2.0</a><a href="https://github.com/WorkChoir/workchoir">Source ↗</a><a href="#top">Back to top ↑</a></div></footer>
+</body></html>

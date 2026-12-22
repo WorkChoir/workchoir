@@ -703,3 +703,77 @@ test('HTTP guide refresh follows HEAD, gates local session writes and persists t
   assert.equal(server.planning.snapshot(domainId).ideas.length, 1);
   assert.deepEqual(server.platformStore.listOutbox(), []);
 });
+
+async function missingGuideSandbox(t, missing = true) {
+  const { runtime, store, dataDir, calls } = await sandboxFixture(t);
+  const domain = { id: domainId, name: 'Public bulletin', enabled: true, documentation: { model: 'codex' }, resources: [] };
+  const domains = new DomainDirectory({ store, configured: [domain] });
+  const agent = store.create('agents', { ...validateAgentDraft(draft, { domain }), state: 'active' });
+  const parent = await provision({ runtime, agent });
+  const capacity = new ExecutionCapacity(store);
+  const model = documentationModel({ store, domains, runtime, capacity, dataDir });
+  const simulate = runtime.commandRun.bind(runtime);
+  const inventory = [{ name: parent.name, id: 'existing', status: 'stopped' }];
+  const denied = { code: 1, stderr: 'mount denied', stdout: '' };
+  let created;
+  const absent = () => ({ ...denied, stderr: "error: sandbox '" + created + "' not found\n  try: sbx ls" });
+  runtime.commandRun = async (args, options) => {
+    if (args[0] === 'create') {
+      created = args[args.indexOf('--name') + 1];
+      return denied;
+    }
+    if (args[0] === 'stop') return denied;
+    if (args[0] === 'inspect' && args[1] === created) return missing ? absent() : denied;
+    if (args[0] === 'ls' && args[1] === '--json') return okay(inventory);
+    return simulate(args, options);
+  };
+  await assert.rejects(model({ domainId, kind: 'generate', prompt: question, schema: { type: 'object' } }), { code: 'guide_model_unavailable' });
+  const env = store.list('environments').find(row => row.kind === 'attempt');
+  assert.equal(env.name, created);
+  return { runtime, store, capacity, env, calls, parent, inventory, absent, slot: () => store.get('workflowSlots', 'global') };
+}
+
+test('failed Guide creation frees the slot only after Docker confirms the sandbox is absent', async t => {
+  const { slot, capacity, store, env, parent, calls } = await missingGuideSandbox(t);
+  assert.equal(slot().status, 'idle');
+  assert.equal(env.state, 'stopped');
+  assert.equal(env.observedState, 'absent');
+  assert.ok(env.confirmedAbsentAt);
+  assert.deepEqual(store.get('environments', parent.id), parent);
+  assert.ok(!calls.some(call => call.args[0] === 'exec' && call.args.includes('codex')));
+  assert.ok(capacity.acquire({ id: 'queued-developer' }));
+});
+
+test('missing Docker, incomplete inventory, a matching VM and provider uncertainty keep new work blocked', async t => {
+  const { slot, capacity, runtime, env, inventory, absent, store } = await missingGuideSandbox(t, false);
+  assert.equal(slot().status, 'reconciliation_required');
+  assert.equal(capacity.queueInfo().canCheck, true);
+  assert.equal(capacity.acquire({ id: 'queued-developer' }), null);
+  const revision = slot().revision;
+  for (const result of [[], [{}], 'unreadable', [...inventory, { name: env.name, id: 'vm', status: 'running' }]]) {
+    runtime.commandRun = async args => args[0] === 'inspect' ? absent() : okay(result);
+    assert.equal(await capacity.checkGuide(runtime, revision), false);
+    assert.equal(slot().revision, revision);
+  }
+  runtime.commandRun = async () => { throw new Error('daemon unavailable'); };
+  assert.equal(await capacity.checkGuide(runtime, revision), false);
+  runtime.commandRun = async args => args[0] === 'inspect' ? absent() : okay(inventory);
+  store.put('environments', { ...env, resourceObserved: true, providerSessionId: null }, env.revision);
+  assert.equal(await capacity.checkGuide(runtime, revision), false);
+  assert.equal(slot().status, 'reconciliation_required');
+});
+
+test('a late sandbox result cannot clear a different reservation or resurrect an old attempt', async t => {
+  const { slot, capacity, runtime, env, store } = await missingGuideSandbox(t, false);
+  const prior = slot();
+  runtime.guideSandboxAbsent = async () => {
+    capacity.release(prior);
+    capacity.acquire({ id: 'another-owner' });
+    return true;
+  };
+  await assert.rejects(capacity.checkGuide(runtime, prior.revision), { code: 'stale_worker' });
+  assert.equal(slot().runId, 'another-owner');
+  assert.equal(slot().status, 'claimed');
+  assert.deepEqual(store.get('environments', env.id), env);
+  await assert.rejects(capacity.checkGuide(runtime, prior.revision), { code: 'stale_worker' });
+});

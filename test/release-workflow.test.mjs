@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ReleaseManager } from '../lib/release.mjs';
+import { ReleaseManager, canRetryPublication } from '../lib/release.mjs';
 import { AppError, Store } from '../lib/store.mjs';
 
 function deferred() {
@@ -265,4 +265,99 @@ test('the server loop observes a due PR and merges without a browser command', a
   try { f.manager.startLoop(); await submitted.promise; await f.manager.wait(); }
   finally { clearTimeout(timeout); }
   assert.equal(f.current().release.state, 'merged'); assert.equal(f.count('merge'), 1);
+});
+
+async function stoppedPush(t) {
+  const f = await releaseFixture(t);
+  const directory = join(f.directory, 'releases', f.id);
+  await mkdir(directory, { recursive: true });
+  const commitSha = 'b'.repeat(40);
+  f.handlers.prepare = () => ({ directory, commitSha, treeSha: 'd'.repeat(40) });
+  f.handlers.push = () => { throw new AppError(409, 'release_push_failed', 'Unconfirmed push.'); };
+  f.git.verifyPrepared = async () => {};
+  f.git.remoteHead = async () => null;
+  f.github.publicationAccess = async () => ({ workflowScope: true });
+  await f.manager.start(f.id, { ...f.input(false), draft: true });
+  await f.manager.wait();
+  delete f.handlers.push;
+  f.retry = { expectedRevision: f.current().revision, actionDigest: f.current().release.actionDigest, commitSha, mode: 'push' };
+  return f;
+}
+
+test('a concurrent publication retry reuses one retained commit and preserves draft and manual merge', async t => {
+  const f = await stoppedPush(t);
+  const before = f.current();
+  assert.ok(canRetryPublication(before));
+  assert.equal((await f.manager.checkRetry(f.id, f.retry)).mode, 'push');
+  assert.deepEqual(f.current(), before);
+  const attempts = await Promise.allSettled([f.manager.retry(f.id, f.retry), f.manager.retry(f.id, f.retry)]);
+  await f.manager.wait();
+  assert.equal(attempts.filter(x => x.status === 'fulfilled').length, 1);
+  assert.equal(f.count('prepare'), 1);
+  assert.equal(f.count('push'), 2);
+  assert.equal(f.count('createPullRequest'), 1);
+  assert.equal(f.current().release.state, 'waiting_ci');
+  assert.equal(f.current().release.draft, true);
+  assert.equal(f.current().release.autoMerge, false);
+  assert.equal(f.current().release.commitSha, before.release.commitSha);
+  assert.equal(f.current().release.retryCount, 1);
+  await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'retry_unavailable' });
+});
+
+test('retry checks reject stale authorization, altered checkout, changed main and uncertain branch history before writing', async t => {
+  const f = await stoppedPush(t);
+  const before = f.current();
+  for (const mismatch of [{ expectedRevision: 0 }, { actionDigest: 'another' }, { commitSha: 'other' }]) {
+    await assert.rejects(f.manager.retry(f.id, { ...f.retry, ...mismatch }), { code: 'retry_unavailable' });
+  }
+  for (const patch of [{ pr: f.pr() }, { pushedAt: 'earlier' }, { mergeRequestId: 'earlier' }, { state: 'merged' },
+    { failureCode: 'pr_create_failed' }, { branch: 'other' }, { autoMerge: true }, { actionDigest: 'different' }]) {
+    assert.equal(canRetryPublication({ ...before, release: { ...before.release, ...patch } }), false);
+  }
+  f.handlers.verifyEvidence = () => { throw new AppError(409, 'evidence_changed', 'Files changed'); };
+  await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'evidence_changed' });
+  delete f.handlers.verifyEvidence;
+  f.handlers.getBase = () => ({ sha: 'f'.repeat(40) });
+  await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'remote_base_changed' });
+  delete f.handlers.getBase;
+  f.git.remoteHead = async () => 'd'.repeat(40);
+  await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'release_branch_conflict' });
+  f.git.remoteHead = async () => f.retry.commitSha;
+  f.handlers.findPullRequest = () => ({ ...f.pr(), state: 'closed' });
+  await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'release_pr_conflict' });
+  assert.equal(f.count('push'), 1);
+  assert.equal(f.count('createPullRequest'), 0);
+  assert.deepEqual(f.current(), before);
+});
+
+test('retry distinguishes a confirmed remote commit from a matching open PR and never pushes either', async t => {
+  for (const exists of [true, false]) {
+    const f = await stoppedPush(t);
+    f.git.remoteHead = async () => f.retry.commitSha;
+    if (exists) f.handlers.findPullRequest = () => ({ ...f.pr(), state: 'open' });
+    const check = await f.manager.checkRetry(f.id, f.retry);
+    assert.equal(check.mode, exists ? 'link' : 'create');
+    await assert.rejects(f.manager.retry(f.id, f.retry), { code: 'retry_changed' });
+    await f.manager.retry(f.id, { ...f.retry, mode: check.mode, number: check.number });
+    await f.manager.wait();
+    assert.equal(f.count('push'), 1);
+    assert.equal(f.count('createPullRequest'), exists ? 0 : 1);
+    assert.equal(f.current().release.pr.number, 17);
+    assert.equal(f.current().release.state, 'waiting_ci');
+  }
+});
+
+test('workflow permission failure keeps the prepared commit for an explicit retry before any push', async t => {
+  const f = await releaseFixture(t);
+  const directory = join(f.directory, 'releases', f.id);
+  await mkdir(directory, { recursive: true });
+  f.store.update(f.id, { evidence: { ...f.current().evidence, files: ['.github/workflows/test.yml'] } });
+  f.handlers.prepare = () => ({ directory, commitSha: 'b'.repeat(40), treeSha: 'c'.repeat(40) });
+  f.github.publicationAccess = async () => { throw new AppError(409, 'release_workflow_permission', 'Missing workflow scope'); };
+  await f.start(false);
+  assert.equal(f.count('push'), 0);
+  assert.equal(f.current().release.beforePush, true);
+  assert.ok(canRetryPublication(f.current()));
+  await f.manager.recover();
+  assert.equal(f.count('push'), 0);
 });

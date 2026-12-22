@@ -7,6 +7,8 @@ function print(trace) {
   console.log('Domain', trace.domainId);
   if (trace.runId) console.log('Run', trace.runId);
   if (trace.caseId) console.log('Case', trace.caseId);
+  if (trace.recoveryOf) console.log('Previous attempt', trace.recoveryOf);
+  if (trace.continuedBy) console.log('Next attempt', trace.continuedBy);
   if (trace.socialRunId) console.log('Social run', trace.socialRunId);
   for (const stage of trace.stages) {
     const extras = [stage.targetStepId, stage.pr?.url, stage.code, stage.nextCheckAt && 'Next check ' + stage.nextCheckAt];
