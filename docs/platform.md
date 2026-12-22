@@ -1,5 +1,7 @@
 # Build on WorkChoir
 
+[Run the examples](../examples/README.md) · [Read the HTTP starter](../examples/first-platform/start.mjs) · [Follow a Case through review](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade to 0.2.0](../CHANGELOG.md)
+
 The public entry point for a local host is `createWorkChoir` from `workchoir`. The browser contract is the same-origin HTTP API under `/api`. Hosts own the process, state directory, trusted files and adapter settings. The browser requests work through the API. It never needs a database handle, provider credential or repository path.
 
 ```mermaid
@@ -48,6 +50,44 @@ Reuse the same command key only for retries of the same request. The session tok
 | `GET /api/cases/:id` | Follow progress and review evidence for a specific Case |
 
 See [Home Lab's API reference](../examples/home-lab/README.md#local-api) for mutation payloads and review requirements.
+
+## Phased Developer work
+
+For [an implementation spanning several PRs](../examples/home-lab/README.md#implement-a-specification-in-small-prs), submit a Development Case with `deliveryMode` set to `phased` and `expectedOutcome` set to `implementation`. Display the research, design and ordered file lists before requesting a plan decision. Each linked change requires its own independent review and release authorization.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Host as WorkChoir
+    participant Worker as Isolated sessions
+    participant GitHub
+    Owner->>Host: Brief and acceptance criteria
+    Host->>Worker: Read-only research, then design
+    Worker-->>Owner: Decisions and ordered changes
+    Owner->>Host: Approve plan digest
+    loop One change at a time
+        Host->>GitHub: Check main
+        Host->>Worker: Verify ancestry and prepare one change
+        Worker-->>Owner: Patch and checks
+        Owner->>Host: Accept exact patch, then authorize PR
+        Host->>GitHub: Open PR and observe checks
+        GitHub-->>Host: Confirm merged head and merge commit
+    end
+```
+
+## Persistent work in a local installation
+
+The Case journal keeps the outcome and attempts. The platform journal keeps permissions, worker reservations, Goals, follow-ups and Lesson decisions. Workers receive a bounded brief and can exit between steps. Keep the two journals and artifacts together when moving or restoring an installation.
+
+| Read or command | Behavior |
+| --- | --- |
+| `GET /api/threads/{caseId}` | Resolves explicit retry, design revision and child links in one Domain. Returns the original and current IDs, receipts and the latest 50 events. Pass `?before={next}` for older events. A copied brief starts separate work. |
+| `GET /api/bootstrap` | Send `X-WorkChoir-Index: start` for Case summaries, then echo the returned cursor in the same header. A response can contain `unchanged`, `changes` plus `removed` and changed sections, or a full replacement snapshot. Read `GET /api/cases/{id}` before a decision. A cursor confers no authority. |
+| `GET /api/domains/{id}/persistent` | Owner view of Goals, remaining checks, evidence and pending or reviewed Lessons. Never pass this owner view into an Agent prompt. |
+| `POST /api/domains/{id}/persistent/{action}` | Use `goal`, `measure`, `check`, `schedule`, `pause` or `resume` for Goals. Use `propose`, `edit`, `approve`, `decline` or `withdraw` for Lessons. Target existing records by `id` and `expectedRevision`. |
+| `POST /api/capacity` | Set `limit` and `providerLimit` to 1 or 2, `paused` to a Boolean and `expectedRevision` to the policy revision. A separate `action: "stop"` request binds to that revision and the full list of `reservations` with IDs and revisions. |
+
+Use the same local authorization and a distinct `Idempotency-Key` for each decision. Keep that key and payload on transport retry. With a revision conflict, read the current state and ask the owner to review it again. The owner UI is for one trusted local operator. Role-scoped guidance does not establish a multi-user access boundary.
 
 ## Mount another UI
 

@@ -118,7 +118,22 @@ test('deadline is fixed across attempts and late or blocking output cannot auto-
   assert.throws(() => f.service.handoff(run.id, { expectedRevision: claim.run.revision, attemptId: claim.attempt.id, result: { status: 'completed', summary: 'Late', topics: [] } }), { code: 'step_deadline' });
   f.service.failAttempt(run.id, claim.attempt.id, { executionStopped: true });
   const second = f.service.start(f.workflow.id, { idempotencyKey: 'blocking-test' });
-  assert.equal(finish(f.service, second.id, { openQuestions: [{ question: 'Source missing', blocking: true }] }).status, 'blocked');
+  const waiting = finish(f.service, second.id, { openQuestions: [{ question: 'Source missing', blocking: true }] });
+  assert.equal(waiting.status, 'waiting_answer');
+  assert.equal(f.service.claim(second.id).status, 'waiting_answer');
+  assert.equal(f.store.get('handoffs', waiting.results[0].handoffId).status, 'blocked');
+  const review = changes => f.service.review(second.id, { expectedRevision: waiting.revision, actionDigest: waiting.reviewDigest, choice: 'rework', ...changes });
+  assert.throws(() => review({ choice: 'accept' }), { code: 'answer_required' });
+  assert.throws(() => review({ note: '   ' }), { code: 'answer_required' });
+  assert.throws(() => review({ note: 'Try again', targetStepId: 'other' }), { code: 'answer_required' });
+  assert.throws(() => review({ note: 'Try again', actionDigest: 'another' }), { code: 'stale_review' });
+  const queued = review({ note: 'Use only available sources' });
+  assert.equal(queued.status, 'queued');
+  assert.equal(queued.stepIndex, 0);
+  assert.equal(queued.reworkCount, 1);
+  assert.equal(queued.decisions[0].answersAttemptId, waiting.results[0].attemptId);
+  assert.throws(() => review({ note: 'Again' }), { code: 'revision_conflict' });
+  assert.equal(finish(f.service, second.id).status, 'waiting_review');
   assert.equal(f.store.get('workflowSlots', 'global').attemptId, null);
 });
 

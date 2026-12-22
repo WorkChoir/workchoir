@@ -109,6 +109,108 @@ test('evidence includes ignored new text and complete binary patches', async t =
   assert.equal(evidence.checks.find(check => check.name === 'Raw file coverage')?.status, 'pass');
 });
 
+test('a phased worker can ask for input without proposing a patch or overriding a failed check', async t => {
+  const p = await prepared(t);
+  const store = new Store(':memory:');
+  const executor = new Executor({ store, dataDir: p.directory, projectFor: () => p.project });
+  t.after(() => store.close());
+  const collect = (summary, checks = []) => {
+    const { checkoutPath, reviewGitPath, baseCommit } = p;
+    const { record } = store.create({ ...caseInput, checkoutPath, reviewGitPath, baseCommit,
+      sourceRepository: p.source, context: 'project-work', deliveryPart: { change: { files: ['greeting.mjs'] } } }, 'report-' + store.list().length);
+    return executor.collectReview(store.update(record.id, { status: 'validating', stage: 2, summary }), checks);
+  };
+  const report = 'WORKCHOIR_BLOCKED\n\nPlease confirm the greeting.';
+  const waiting = await collect(report);
+  assert.equal(waiting.status, 'waiting_answer');
+  assert.equal(waiting.evidence, null);
+  assert.equal(waiting.error, null);
+  assert.equal(waiting.summary, report);
+  await assert.rejects(executor.review(waiting.id, { choice: 'accept', expectedRevision: waiting.revision }), { code: 'not_reviewable' });
+  for (const summary of ['No work.', 'WORKCHOIR_BLOCKED', 'Example\nWORKCHOIR_BLOCKED nested']) {
+    await assert.rejects(collect(summary), { code: 'no_change' });
+  }
+  await assert.rejects(collect(report, [{ independent: true, status: 'fail', name: 'Check' }]), { code: 'inspection_failed' });
+  await writeFile(join(p.checkoutPath, 'greeting.mjs'), 'export const greeting = "Maybe";\n');
+  const partial = await collect(report);
+  assert.equal(partial.status, 'review_ready');
+  assert.ok(partial.evidence.checks.some(c => c.name === 'Reported blocker' && c.status === 'fail'));
+  await assert.rejects(executor.review(partial.id, decision(partial)), { code: 'checks_failed' });
+});
+
+async function stagedReview(t, beforePrepare) {
+  const p = await prepared(t, beforePrepare);
+  const store = new Store(':memory:');
+  const executor = new Executor({ store, dataDir: p.directory, projectFor: () => p.project });
+  t.after(() => store.close());
+  const review = (files = ['greeting.mjs', '.gitignore']) => {
+    const { checkoutPath, reviewGitPath, baseCommit } = p;
+    const { record } = store.create({ ...caseInput, checkoutPath, reviewGitPath, baseCommit,
+      ...(files && { deliveryPart: { change: { files } } }) }, 'inspection-' + store.list().length);
+    return executor.collectReview(store.update(record.id, { status: 'validating', stage: 2 }), []);
+  };
+  const output = join(p.checkoutPath, '.build');
+  await mkdir(output, { recursive: true });
+  await writeFile(join(p.checkoutPath, 'greeting.mjs'), 'export const greeting = "Ready";\n');
+  await writeFile(join(p.checkoutPath, '.gitignore'), '/.build/\nextra.txt\n');
+  return { ...p, review, output };
+}
+
+test('phased preparation separates new ignored build output and still checks every other ignored change', async t => {
+  const p = await stagedReview(t);
+  const generated = join(p.output, 'preview.html');
+  await writeFile(generated, 'z'.repeat(650_000));
+  await assert.rejects(inspect(p), { code: 'diff_too_large' });
+  await assert.rejects(p.review(null), { code: 'diff_too_large' });
+  await assert.rejects(p.review(['.build/preview.html']), { code: 'diff_too_large' });
+  const result = await p.review();
+  assert.equal(result.status, 'review_ready');
+  assert.equal(result.evidence.retainedOutput.files, 1);
+  assert.equal((await readFile(generated)).length, 650_000);
+  assert.notEqual(result.checkoutPath, p.checkoutPath);
+  await assert.rejects(access(join(result.checkoutPath, '.build')), { code: 'ENOENT' });
+  assert.equal((await inspect(result)).digest, result.evidence.digest);
+  assert.deepEqual(result.evidence.files, ['.gitignore', 'greeting.mjs']);
+  assert.ok(result.evidence.checks.every(c => c.status === 'pass'));
+  await writeFile(join(p.checkoutPath, 'extra.txt'), 'unapproved\n');
+  const outside = await p.review();
+  assert.ok(outside.evidence.files.includes('extra.txt'));
+  assert.equal(outside.evidence.checks.find(c => c.name === 'Approved change scope').status, 'fail');
+  await writeFile(join(p.checkoutPath, 'greeting.mjs'), 'x'.repeat(650_000));
+  await assert.rejects(p.review(), { code: 'diff_too_large' });
+  assert.equal((await readFile(generated)).length, 650_000);
+});
+
+test('tracked build paths remain in scope even when the worker changes ignore rules', async t => {
+  const p = await stagedReview(t, async source => {
+    await mkdir(join(source, '.build'));
+    await writeFile(join(source, '.build', 'tracked.txt'), 'tracked\n');
+  });
+  await writeFile(join(p.output, 'tracked.txt'), 'different\n');
+  const result = await p.review();
+  assert.equal(result.evidence.retainedOutput, undefined);
+  assert.ok(result.evidence.files.includes('.build/tracked.txt'));
+  assert.equal(result.evidence.checks.find(c => c.name === 'Approved change scope').status, 'fail');
+});
+
+test('ignored build directories cannot hide sensitive names, symlinks or nonignored changes', async t => {
+  const p = await stagedReview(t);
+  const sensitive = join(p.output, '.env');
+  await writeFile(sensitive, 'fixture\n');
+  await assert.rejects(p.review(), { code: 'sensitive_artifact' });
+  await rm(sensitive);
+  await symlink('../greeting.mjs', join(p.output, 'link'));
+  const linked = await p.review();
+  assert.ok(linked.evidence.files.includes('.build/link'));
+  assert.equal(linked.evidence.retainedOutput, undefined);
+  await rm(join(p.output, 'link'));
+  await writeFile(join(p.output, 'data.json'), '{}\n');
+  await writeFile(join(p.checkoutPath, '.gitignore'), 'extra.txt\n');
+  const visible = await p.review();
+  assert.ok(visible.evidence.files.includes('.build/data.json'));
+  assert.equal(visible.evidence.retainedOutput, undefined);
+});
+
 test('credential-like ignored artifacts are rejected before evidence is returned', async t => {
   const p = await prepared(t, source => writeFile(join(source, '.gitignore'), '.env\n'));
   await writeFile(join(p.checkoutPath, '.env'), 'SYNTHETIC_SECRET=fixture-only\n');

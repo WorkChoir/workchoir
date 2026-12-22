@@ -1,6 +1,6 @@
 {
   "name": "workchoir",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "A local platform for people and agents to coordinate work across Domains.",
@@ -10,9 +10,9 @@
   "scripts": {
     "start": "node examples/home-lab/server.mjs",
     "test": "node --import ./test/fixtures/isolate.mjs --test test/*.test.mjs",
-    "test:durability": "HOMELAB_TEST_TEMPORAL=1 node --import ./test/fixtures/isolate.mjs --test --test-concurrency=1 test/workflow-engine.test.mjs test/durability.integration.mjs",
+    "test:durability": "HOMELAB_TEST_TEMPORAL=1 node --import ./test/fixtures/isolate.mjs --test --test-concurrency=1 test/workflow-engine.test.mjs test/persistent-work.test.mjs test/durability.integration.mjs",
     "test:runtime": "HOMELAB_TEST_RUNTIME=1 node --test test/runtime-contract.integration.mjs",
-    "test:browser": "node --test test/browser.integration.mjs test/planning-browser.integration.mjs test/documentation-browser.integration.mjs",
+    "test:browser": "node --test test/browser.integration.mjs test/planning-browser.integration.mjs test/documentation-browser.integration.mjs test/site-browser.integration.mjs",
     "acceptance": "node scripts/acceptance.mjs",
     "examples": "node domain-examples/run.mjs",
     "check": "node scripts/check.mjs",

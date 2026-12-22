@@ -231,3 +231,16 @@ test('truncated CLI output and GraphQL partial errors fail closed', async () => 
   const { adapter } = fixture({ reply: ({ path }) => path === 'graphql' ? { value: { errors: [{ message: 'forbidden' }], data: { repository: { pullRequest: graphPr } } } } : null });
   assert.equal((await adapter.observe(input)).state, 'blocked');
 });
+
+test('publication access checks push and OAuth workflow grants without returning raw headers or assuming fine-grained permissions', async () => {
+  const access = (scopes, push = true, workflowChanges = true) => new GitHubReleaseAdapter({
+    run: async () => ({ code: 0, stdout: 'HTTP/2 200 OK\r\nX-Private: hidden\r\n' +
+      (scopes === null ? '' : 'X-OAuth-Scopes: ' + scopes + '\r\n') +
+      '\r\n' + JSON.stringify({ full_name: input.repository, permissions: { push } }) })
+  }).publicationAccess({ repository: input.repository, workflowChanges });
+  await assert.rejects(access('repo, gist'), { code: 'release_workflow_permission' });
+  await assert.rejects(access('repo, workflow', false), { code: 'release_permission' });
+  assert.deepEqual(await access('repo, workflow'), { workflowScope: true });
+  assert.deepEqual(await access('repo', true, false), { workflowScope: false });
+  assert.deepEqual(await access(null), { workflowScope: null });
+});

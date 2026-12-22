@@ -1,3 +1,7 @@
+let persistentUI;
+import { graphPage, graphRows, workPanel } from './work-graph.js';
+import { workGraph } from './graph-model.js';
+import { deliveryView, planImpact } from './delivery.js';
 import { domainTabs, workspacePage } from './workspace.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -11,16 +15,19 @@ const RELEASE_ACTIVE = new Set(['preparing', 'publishing', 'waiting_ci', 'waitin
 const RELEASE_STATUS = { preparing: 'Preparing commit', publishing: 'Opening pull request', waiting_ci: 'Waiting for CI', waiting_review: 'Waiting for GitHub review', ready: 'Ready to merge', blocked: 'Release blocked', merging: 'Merging pull request', merged: 'Merged', closed: 'Pull request closed', paused: 'Observation paused', reconciliation_required: 'Release needs inspection' };
 const CONTEXT_LIMITS = { maxFiles: 100, maxFileBytes: 10 * 1024 * 1024, maxTotalBytes: 25 * 1024 * 1024, excludedDirectories: ['.git', '.aws', '.ssh', '.codex', '.agents', 'node_modules'], excludedNames: ['.env'] };
 const STATUS = {
+  design_review: 'Review design', implementing: 'In delivery', delivered: 'All PRs merged', delivery_paused: 'Delivery paused',
   queued: 'Queued', preparing: 'Preparing', running: 'In progress', validating: 'Validating',
   review_ready: 'Ready for review', accepted: 'Accepted', rework: 'Rework requested',
   failed: 'Failed', interrupted: 'Interrupted', canceled: 'Canceled',
-  waiting_review: 'Owner review', blocked: 'Blocked', rejected: 'Rejected', reconciliation_required: 'Needs inspection', no_change: 'No useful change', expired: 'Expired',
+  waiting_review: 'Owner review', waiting_answer: 'Needs your answer', blocked: 'Blocked', rejected: 'Rejected', reconciliation_required: 'Needs inspection', no_change: 'No useful change', expired: 'Expired',
 };
 const paths = {
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   work: 'M8 5V3h8v2 M3 6h18v14H3z M3 11c5 3 13 3 18 0 M10 12h4',
   inbox: 'M4 4h16l2 13v3H2v-3L4 4z M3 14h5l2 3h4l2-3h5',
   layers: 'm12 3 10 5-10 5L2 8l10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
+  graph: 'M3 3h6v6H3z M15 15h6v6h-6z M3 15h6v6H3z M6 9v6 M6 12h12v3',
+  target: 'M12 2v3m0 14v3M2 12h3m14 0h3 M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   plus: 'M12 5v14 M5 12h14', arrow: 'M5 12h14 M13 6l6 6-6 6',
   chevron: 'm9 5 7 7-7 7', close: 'm6 6 12 12 M18 6 6 18',
   check: 'm5 12 4 4L19 6', clock: 'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
@@ -66,9 +73,19 @@ const button = (label, action, style = 'secondary', symbol) => el('button', { ty
 const projectFor = (id) => state.projects.find((p) => p.id === id);
 const workflowFor = (id) => state.workflows.find((w) => w.id === id);
 const caseList = (id) => state.cases.filter((c) => !id || (c.domainId || c.projectId) === id).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-const workInProgress = (c) => ACTIVE.has(c.status) || RELEASE_ACTIVE.has(c.release?.state);
+const needsReview = c => !c.continuedBy && ['design_review', 'review_ready', 'waiting_answer'].includes(c.status);
+const needsAttention = c => !c.continuedBy && (c.queue?.blocked || ['delivery_paused', 'waiting_answer', 'rework', 'failed', 'canceled', 'interrupted'].includes(c.status) ||
+  ['paused', 'blocked', 'reconciliation_required', 'waiting_review'].includes(c.release?.state) ||
+  (c.status === 'accepted' && !c.release && selectedRepository(c)?.release?.enabled) ||
+  (c.status === 'review_ready' && c.evidence?.checks?.some(k => k.independent && k.status === 'fail')));
+const workInProgress = c => !c.continuedBy && (c.status === 'implementing' || ACTIVE.has(c.status) || (RELEASE_ACTIVE.has(c.release?.state) && (c.release.state !== 'blocked' || c.release.pr)));
+function selectedRepository(c) {
+  const project = projectFor(c.projectId);
+  const binding = repositoryBindings(project).find(item => item.id === c.repositoryBindingId);
+  return binding ? { ...project, ...binding, id: project.id } : project;
+}
 const activeCases = () => state.cases.filter(workInProgress);
-const reviewCases = () => state.cases.filter((c) => c.status === 'review_ready');
+const reviewCases = () => state.cases.filter(needsReview);
 const formatBytes = (bytes) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 const relativeTime = (date) => {
   const seconds = Math.max(0, (Date.now() - new Date(date).getTime()) / 1000);
@@ -79,7 +96,11 @@ const relativeTime = (date) => {
   return new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 };
 function route() {
-  const [view = 'portfolio', id] = location.hash.slice(1).split('/');
+  const [view = 'portfolio', id, graphId] = location.hash.slice(1).split('/');
+  if (view === 'graph' && ['case', 'run'].includes(id)) {
+    try { return { view, kind: id, id: decodeURIComponent(graphId || '') }; }
+    catch { return { view, kind: id, id: null }; }
+  }
   let decodedId = null;
   try { decodedId = id ? decodeURIComponent(id) : null; } catch { /* Invalid links fall back to the missing-record state. */ }
   return { view: view === 'project' ? 'domain' : view || 'portfolio', id: decodedId };
@@ -87,7 +108,16 @@ function route() {
 function navigate(view, id) { location.hash = `${view}${id ? `/${encodeURIComponent(id)}` : ''}`; }
 function tag(text, kind = '') { return el('span', { class: `tag ${kind}` }, text); }
 function statusBadge(status) { return el('span', { class: `status status-${status}` }, el('span', { class: 'status-dot' }), STATUS[status] || status); }
-function workStatus(c) { return c.release ? el('span', { class: `status release-status release-${c.release.state}` }, el('span', { class: 'status-dot' }), RELEASE_STATUS[c.release.state] || c.release.state) : statusBadge(c.status); }
+function workStatus(c) {
+  if (c.continuedBy) return tag('Continued');
+  if (c.queue?.blocked) return statusBadge('blocked');
+  if (c.status === 'implementing') {
+    const current = workGraph(state, 'case', c.id)?.overall;
+    if (current?.label === STATUS.waiting_answer) return statusBadge('waiting_answer');
+    if (current?.tone === 'blocked') return statusBadge('blocked');
+    if (current?.tone === 'review') return statusBadge('waiting_review');
+  }
+  if (c.status === 'review_ready' && needsAttention(c)) return tag('Changes needed'); return c.release ? el('span', { class: `status release-status release-${c.release.state}` }, el('span', { class: 'status-dot' }), RELEASE_STATUS[c.release.state] || c.release.state) : statusBadge(c.status); }
 function executorBadge(project, large = false) {
   if (!project?.executor || !hasPreparationRepository(project)) return el('span', { class: 'executor-label' }, 'Domain workspace');
   return el('span', { class: `executor-label ${large ? 'large' : ''}` }, el('span', { class: `connection-dot ${project?.executor === 'demo' ? 'demo' : ''}` }), project?.executor === 'demo' ? 'Deterministic demo' : 'Live Codex');
@@ -101,12 +131,31 @@ function toast(message, error = false) {
   const node = $('#toast'); node.textContent = message; node.className = `toast ${error ? 'error' : ''}`; node.hidden = false;
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { node.hidden = true; }, error ? 8000 : 4500);
 }
+function connectionWarning(reason) {
+  if (reason === state.connection || state.connection === 'expired') return;
+  state.connection = reason;
+  const banner = $('#connection-warning');
+  banner.hidden = !reason;
+  for (const group of document.querySelectorAll('.delivery-actions')) group.disabled = Boolean(reason);
+  if (!reason) { banner.replaceChildren(); return; }
+  const message = reason === 'expired'
+    ? 'Your Home Lab session has ended. Save any unsent edits, then reload to review the latest work.'
+    : 'Home Lab is offline. The information shown may be out of date. Start your local server to reconnect.';
+  banner.replaceChildren(el('span', {}, message), button('Reload Home Lab', () => window.location.reload(), 'secondary compact'));
+}
 async function api(path, options = {}) {
   const headers = { Authorization: `Bearer ${state.token}`, ...options.headers };
   if (options.body) { headers['Content-Type'] = 'application/json'; headers['Idempotency-Key'] ||= crypto.randomUUID(); }
-  const response = await fetch(path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' });
+  let response;
+  try { response = await fetch(path, { ...options, headers, credentials: 'same-origin', cache: 'no-store' }); }
+  catch (error) {
+    if (error.name === 'AbortError') throw error;
+    if (state.loaded) connectionWarning('offline');
+    throw new Error('Home Lab could not confirm the request. Reconnect and check the latest state before trying again.', { cause: error });
+  }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401 && data.error?.code === 'unauthorized' && state.loaded) connectionWarning('expired');
     const error = new Error(data.error?.message || `Request failed (${response.status}).`);
     error.code = data.error?.code; error.status = response.status; throw error;
   }
@@ -166,17 +215,35 @@ const templateFor = (id) => state.roleTemplates.find((item) => item.id === id);
 const domainAgents = (id) => state.agents.filter((item) => !id || item.domainId === id);
 const domainFlows = (id) => state.domainWorkflows.filter((item) => !id || (item.domainId || item.draft?.domainId) === id);
 const domainRuns = (id) => state.workflowRuns.filter((item) => !id || item.domainId === id).sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
-const workflowReviewRuns = () => state.workflowRuns.filter((item) => item.status === 'waiting_review');
+const ownerDecision = run => ['waiting_review', 'waiting_answer'].includes(run.status);
+const workflowReviewRuns = () => state.workflowRuns.filter(ownerDecision);
 const workflowActiveRuns = () => state.workflowRuns.filter((item) => ['queued', 'running'].includes(item.status));
 const repositoryBindings = (domain) => (domain?.resources || []).filter((item) => item.kind === 'repository' && item.enabled !== false);
 function hasPreparationRepository(domain) { return domain?.executor === 'demo' || Boolean(domain?.repositoryPath || domain?.githubRepository || repositoryBindings(domain).length); }
 function runtimeName(value) { return ({ 'local-session': 'Local · fresh session', local: 'Local · fresh session', 'docker-microvm': 'Docker microVM', docker: 'Docker microVM', cloud: 'Cloud', 'docker-cloud': 'Cloud' })[value] || labelFor(value); }
 function readableList(value) { return Array.isArray(value) ? value.map((item) => typeof item === 'string' ? item : item.message || item.reason || item.name || item.id || '').filter(Boolean) : typeof value === 'string' ? [value] : []; }
 function dataNotice(message) { return el('div', { class: 'inline-note' }, icon('shield', 18), el('p', {}, message)); }
+let workspaceRequest = 0;
 async function reloadWorkspace() {
-  const data = await api('/api/bootstrap');
-  const projects = data.domains || data.projects || [];
-  Object.assign(state, data, { domains: projects, projects, loaded: true });
+  const request = ++workspaceRequest;
+  const data = await api('/api/bootstrap', { headers: { 'X-WorkChoir-Index': state.cursor || 'start' } });
+  // A server started before this upgrade still serves the original asset list.
+  if (data.workers && !persistentUI) persistentUI = await import('./persistent.js');
+  if (request !== workspaceRequest) return false;
+  connectionWarning(null);
+  if (data.unchanged) return false;
+  if (data.changes) {
+    const { changes, removed, ...sections } = data;
+    const cases = new Map(state.cases.map(item => [item.id, item]));
+    for (const id of removed) cases.delete(id);
+    for (const item of changes) cases.set(item.id, item);
+    Object.assign(state, sections, { cases: [...cases.values()] });
+    if (sections.domains) state.projects = sections.domains;
+  } else {
+    const projects = data.domains || data.projects || [];
+    Object.assign(state, data, { domains: projects, projects, loaded: true });
+  }
+  return true;
 }
 async function workspaceAction(path, body, success, commandKey) {
   const result = await api(path, { method: 'POST', body: JSON.stringify(body), ...(commandKey ? { headers: { 'Idempotency-Key': commandKey } } : {}) });
@@ -398,7 +465,7 @@ function sequencePreview(steps) {
 }
 function workflowRunRow(run) {
   const flow = state.domainWorkflows.find((item) => item.id === run.workflowId);
-  return el('a', { class: 'work-row', href: `#run/${encodeURIComponent(run.id)}` }, el('span', { class: 'work-row-icon' }, icon('layers', 19)), el('div', { class: 'work-row-info' }, el('strong', {}, run.title || run.definition?.name || flowName(flow || {})), el('span', {}, projectFor(run.domainId)?.name || 'Domain work', ' · ', run.status === 'waiting_review' ? 'Owner review required' : `Step ${Number(run.stepIndex || 0) + 1}`)), statusBadge(run.status), icon('chevron', 17));
+  return el('a', { class: 'work-row', href: `#run/${encodeURIComponent(run.id)}` }, el('span', { class: 'work-row-icon' }, icon('layers', 19)), el('div', { class: 'work-row-info' }, el('strong', {}, run.title || run.definition?.name || flowName(flow || {})), el('span', {}, projectFor(run.domainId)?.name || 'Domain work', ' · ', run.status === 'waiting_answer' ? 'Answer the Agent’s question' : run.status === 'waiting_review' ? 'Owner review required' : `Step ${Number(run.stepIndex || 0) + 1}`)), statusBadge(run.status), icon('chevron', 17));
 }
 function scheduleLabel(schedule) {
   if (!schedule) return 'Manual start';
@@ -424,7 +491,7 @@ function workflowCard(workflow) {
 function coordinatorStatus() {
   const engine = state.workflowEngine || { state: 'unconfigured', reason: 'Durable coordinator readiness has not been reported.' };
   const capacity = state.executionCapacity;
-  return el('div', { class: 'coordinator-status panel' }, el('div', {}, icon('pulse', 20), el('strong', {}, 'Durable coordinator'), tag(labelFor(engine.state), engine.state === 'ready' ? 'green' : '')), el('p', {}, engine.reason), capacity && el('p', { class: 'field-hint' }, `Global execution capacity: ${labelFor(capacity.state || capacity.status || 'reserved')}. One Agent may execute at a time.`));
+  return el('div', { class: 'coordinator-status panel' }, el('div', {}, icon('pulse', 20), el('strong', {}, 'Durable coordinator'), tag(labelFor(engine.state), engine.state === 'ready' ? 'green' : '')), el('p', {}, engine.reason), capacity && el('p', { class: 'field-hint' }, `Shared capacity · ${state.workers?.reservations.length ?? 0} of ${state.workers?.effectiveLimit ?? 1} reserved · One worker per Domain.`));
 }
 function renderDomainWorkflows(domainId) {
   const flows = domainFlows(domainId); const runs = domainRuns(domainId);
@@ -434,17 +501,24 @@ function openWorkflowSetup(domainId, existingWorkflow) {
   if (!state.projects.length) { openDomainSetup(); return; }
   const previous = existingWorkflow ? flowDefinition(existingWorkflow) : null;
   const domain = el('select', { required: true, disabled: Boolean(existingWorkflow) }, state.projects.map((item) => el('option', { value: item.id }, item.name))); domain.value = previous?.domainId || domainId || state.projects[0].id;
-  const name = el('input', { required: true, maxlength: 120, value: 'Weekly research and content proposals' });
+  const starter = el('select', {}, el('option', { value: 'custom' }, 'One Agent and owner review'),
+    el('option', { value: 'handoff' }, 'Two Agents with a handoff'),
+    el('option', { value: 'research' }, 'Topic research and content proposals'));
+  const name = el('input', { required: true, maxlength: 120, placeholder: 'Name this workflow' });
+  const duration = el('input', { type: 'number', min: 1, max: 1200, required: true, value: previous?.limits?.stepSeconds ?? 1200 });
+  const retries = el('input', { type: 'number', min: 0, max: 2, required: true, value: previous?.limits?.maxRework ?? 2 });
   const objective = el('textarea', { required: true, rows: 4, maxlength: 4000, placeholder: 'What useful result should arrive for review?' });
   const stepBox = el('div', { class: 'workflow-step-editor' }); const rows = [];
   const sourceUrls = el('textarea', { rows: 6, placeholder: 'One approved https:// source URL per line' });
-  const scheduleEnabled = el('input', { type: 'checkbox', checked: true });
+  const scheduleEnabled = el('input', { type: 'checkbox' });
   const day = el('select', {}, ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((label, index) => el('option', { value: index, selected: index === 1 }, label)));
   const time = el('input', { type: 'time', value: '09:00', required: true });
-  const timezone = el('input', { value: 'Europe/Madrid', required: true, placeholder: 'IANA timezone, e.g. Europe/Madrid' });
+  const timezone = el('input', { value: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', required: true, placeholder: 'IANA timezone, e.g. Europe/Madrid' });
   const scheduleFields = el('div', { class: 'form-row' }, setupField('Day', day), setupField('Local time', time), setupField('Timezone', timezone));
   scheduleEnabled.addEventListener('change', () => { scheduleFields.hidden = !scheduleEnabled.checked; day.disabled = time.disabled = timezone.disabled = !scheduleEnabled.checked; });
+  scheduleEnabled.dispatchEvent(new Event('change'));
   function populateSources() {
+    if (starter.value !== 'research') { sourceUrls.value = ''; return; }
     sourceUrls.value = [...new Set([...(projectFor(domain.value)?.researchSources || []), ...(state.sourceCatalog || [])].map((item) => typeof item === 'string' ? item : item.url).filter(Boolean))].join('\n');
   }
   function addStep(title = 'Agent step', roleId, instructions = '', original) {
@@ -481,11 +555,35 @@ function openWorkflowSetup(domainId, existingWorkflow) {
   function drawSteps() { rows.forEach((step, index) => { step.up.disabled = index === 0; step.down.disabled = index === rows.length - 1; }); stepBox.replaceChildren(...rows.map((step) => step.node), el('div', { class: 'owner-review-step' }, icon('shield', 21), el('div', {}, el('strong', {}, 'Owner review'), el('p', {}, 'The final step always waits for your decision. It does not publish.')))); }
   function resetSteps() {
     rows.length = 0;
+    if (starter.value !== 'research') {
+      addStep('Prepare the result');
+      if (starter.value === 'handoff') addStep('Check and refine the result', undefined,
+        'Review the prior handoff against the objective. Produce a revised result with evidence and open questions.');
+      return;
+    }
     addStep('Research useful topics', 'researcher', 'Research the approved sources. Propose up to three distinct useful topics with citations, relevance and uncertainty. Report no change when evidence is insufficient.');
     addStep('Prepare content proposals', 'content-editor', 'Use the research handoff to prepare source-linked content proposals. Preserve uncertainty and acceptance criteria.');
     if (!projectFor(domain.value)?.publishing) addStep('Prepare LinkedIn suggestions', 'social-manager', 'Prepare LinkedIn draft suggestions for the selected topics. Do not publish, send or claim approval.');
   }
-  domain.addEventListener('change', () => { resetSteps(); populateSources(); });
+  let starterValue = starter.value, domainValue = domain.value, edited = false;
+  const changed = () => { edited = true; };
+  stepBox.addEventListener('input', changed);
+  stepBox.addEventListener('click', event => { if (event.target.closest('button')) changed(); });
+  sourceUrls.addEventListener('input', changed);
+  function restartSetup() {
+    if (edited && !window.confirm('Replace the current steps and source list with the selected starting point?')) {
+      starter.value = starterValue;
+      domain.value = domainValue;
+      return;
+    }
+    starterValue = starter.value;
+    domainValue = domain.value;
+    edited = false;
+    resetSteps();
+    populateSources();
+  }
+  starter.addEventListener('change', restartSetup);
+  domain.addEventListener('change', restartSetup);
   if (previous) {
     name.value = previous.name; objective.value = previous.objective; sourceUrls.value = (previous.sourcePolicy?.urls || []).join('\n');
     for (const step of previous.steps.filter((item) => item.kind === 'agent')) addStep(step.name, undefined, step.instructions, step);
@@ -494,15 +592,15 @@ function openWorkflowSetup(domainId, existingWorkflow) {
     scheduleEnabled.dispatchEvent(new Event('change'));
   } else { resetSteps(); populateSources(); }
   let savedWorkflow = existingWorkflow, savedPayload = previous ? JSON.stringify(previous) : '', requestPayload = '', draftKey = crypto.randomUUID();
-  const add = button('Add Agent step', () => addStep(), 'secondary compact', 'plus');
+  const add = button('Add Agent step', () => { changed(); addStep(); }, 'secondary compact', 'plus');
   guidedSetup(existingWorkflow ? 'Edit workflow draft' : 'Create a workflow', [
-    { prompt: 'What result should this workflow produce?', fields: [setupField('Domain', domain), setupField('Workflow name', name), setupField('Objective', objective)], summary: () => `${name.value} · ${projectFor(domain.value)?.name}` },
+    { prompt: 'What result should this workflow produce?', fields: [setupField('Domain', domain), ...(previous ? [] : [setupField('Starting point', starter, 'You can edit every step before activation.')]), setupField('Workflow name', name), setupField('Objective', objective)], summary: () => `${name.value} · ${projectFor(domain.value)?.name}` },
     { prompt: 'Which Agents should do each piece of work?', fields: [dataNotice('Handoffs are automatic within this approved sequence. Each receiving Agent keeps its own permissions.'), stepBox, add], summary: () => `${rows.length} Agent steps, followed by owner review.` },
-    { prompt: 'Which sources and schedule should it use?', fields: [setupField('Approved public sources', sourceUrls, 'Review exact source URLs. Do not enter credentials or private authenticated URLs.'), el('label', { class: 'choice-line schedule-choice' }, scheduleEnabled, el('span', {}, 'Run weekly')), scheduleFields, existingWorkflow?.activeDefinition?.schedule && dataNotice('To stop future weekly occurrences, clear Run weekly, then preview and activate the manual version. Existing runs keep their captured plan.'), dataNotice('Up to three topics · no overlapping occurrence · one active Agent · at most twenty minutes per step and two rework cycles.')], summary: () => `${lines(sourceUrls.value).length} source URLs · ${scheduleEnabled.checked ? `${day.selectedOptions[0].textContent} at ${time.value} (${timezone.value})` : 'Manual start only'}` },
+    { prompt: 'Which sources and schedule should it use?', fields: [el('div', { class: 'form-row' }, setupField('Seconds per step', duration, 'Up to 1200 seconds.'), setupField('Rework cycles', retries, 'Answers and retries share this limit.')), setupField('Approved public sources', sourceUrls, 'Review exact source URLs. Do not enter credentials or private authenticated URLs.'), el('label', { class: 'choice-line schedule-choice' }, scheduleEnabled, el('span', {}, 'Run weekly')), scheduleFields, existingWorkflow?.activeDefinition?.schedule && dataNotice('To stop future weekly occurrences, clear Run weekly, then preview and activate the manual version. Existing runs keep their captured plan.'), dataNotice('Up to three topics · no overlapping occurrence · one active Agent · at most twenty minutes per step and two rework cycles.')], summary: () => `${lines(sourceUrls.value).length} source URLs · ${scheduleEnabled.checked ? `${day.selectedOptions[0].textContent} at ${time.value} (${timezone.value})` : 'Manual start only'}` },
   ], async ({ content, dialog, back }) => {
     if (!rows.length) throw new Error('Add at least one Agent step.');
     const [hour, minute] = time.value.split(':').map(Number);
-    const draft = { domainId: domain.value, name: name.value.trim(), objective: objective.value.trim(), steps: [...rows.map((step) => ({ id: step.id, name: step.name.value.trim(), kind: 'agent', agentId: step.agent.value, capabilities: [...step.checks].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), ...(step.checks.get('code.prepare')?.checked ? { repositoryBindingId: step.repository.value } : {}), instructions: step.instructions.value.trim(), outputContract: { mediaTypes: [...step.mediaTypes].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), requiredFields: step.output.value.split(',').map((item) => item.trim()).filter(Boolean), maxTopics: Number(step.maxTopics.value) } })), previous?.steps.at(-1) || { id: 'owner-review', name: 'Owner review', kind: 'owner-review' }], sourcePolicy: { urls: lines(sourceUrls.value) }, limits: previous?.limits || { stepSeconds: 1200, maxRework: 2, maxActiveAgents: 1 }, ...(scheduleEnabled.checked ? { schedule: { cron: `${minute} ${hour} * * ${day.value}`, timezone: timezone.value.trim(), catchupSeconds: previous?.schedule?.catchupSeconds || 86400, overlap: 'skip' } } : {}) };
+    const draft = { domainId: domain.value, name: name.value.trim(), objective: objective.value.trim(), steps: [...rows.map((step) => ({ id: step.id, name: step.name.value.trim(), kind: 'agent', agentId: step.agent.value, capabilities: [...step.checks].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), ...(step.checks.get('code.prepare')?.checked ? { repositoryBindingId: step.repository.value } : {}), instructions: step.instructions.value.trim(), outputContract: { mediaTypes: [...step.mediaTypes].filter(([, checkbox]) => checkbox.checked).map(([id]) => id), requiredFields: step.output.value.split(',').map((item) => item.trim()).filter(Boolean), maxTopics: Number(step.maxTopics.value) } })), previous?.steps.at(-1) || { id: 'owner-review', name: 'Owner review', kind: 'owner-review' }], sourcePolicy: { urls: lines(sourceUrls.value) }, limits: { stepSeconds: Number(duration.value), maxRework: Number(retries.value), maxActiveAgents: 1 }, ...(scheduleEnabled.checked ? { schedule: { cron: `${minute} ${hour} * * ${day.value}`, timezone: timezone.value.trim(), catchupSeconds: previous?.schedule?.catchupSeconds || 86400, overlap: 'skip' } } : {}) };
     const response = await api('/api/domain-workflows/preview', { method: 'POST', body: JSON.stringify({ draft }) });
     const preview = response.preview || response; const normalized = preview.definition || draft; const payload = JSON.stringify(normalized);
     if (preview.definition && (!savedWorkflow || savedPayload !== payload)) {
@@ -529,9 +627,27 @@ function renderWorkflowPreview(content, preview, draft, dialog, back, existing) 
       dialog.close(); navigate('workflows');
     } catch (error) { setupError(errorBox, error); activate.disabled = false; }
   }, 'primary', 'check'); activate.disabled = preview.valid === false || problems.length > 0 || !preview.digest;
+  const limits = draft.limits;
+  const boundaries = el('div', { class: 'source-summary' },
+    el('strong', {}, 'Owner decisions and execution limits'),
+    el('p', {}, 'One active Agent · ' + limits.stepSeconds + ' seconds per step · ' + limits.maxRework + ' rework cycles'),
+    el('p', {}, 'A blocking question pauses the workflow. Your answer retries that step. You review the final result.'),
+    draft.steps.some(step => step.repositoryBindingId) && el('p', {}, 'Repository steps prepare isolated patches. Applying a patch and opening a PR require separate decisions.'));
+  const sources = [...new Set(draft.steps.map(step => step.repositoryBindingId).filter(Boolean))].map(repositoryBindingId => {
+    const binding = repositoryBindings(projectFor(draft.domainId)).find(item => item.id === repositoryBindingId);
+    const status = el('div', { 'aria-live': 'polite' });
+    const check = async () => {
+      status.textContent = 'Checking source…';
+      try { status.replaceChildren(sourceSummary(await getSource({ domainId: draft.domainId, repositoryBindingId }))); }
+      catch (error) { status.replaceChildren(errorPanel(error, check)); }
+    };
+    void check();
+    return el('div', { class: 'source-box' }, el('strong', {}, binding?.name || repositoryBindingId), status,
+      el('p', { class: 'field-hint' }, 'The worker checks the source again at execution.'));
+  });
   const permissions = preview.permissions;
   const permissionsList = Array.isArray(permissions) ? permissions : permissions && typeof permissions === 'object' ? Object.entries(permissions).map(([name, value]) => ({ name, capabilities: value })) : [];
-  content.replaceChildren(el('div', { class: 'plan-preview' }, sectionTitle('Preview the sequence', draft.name), existing && dataNotice(existing.activeRevisionId ? 'Draft saved. The active workflow and schedule stay in effect until this replacement is activated.' : 'Draft saved. It will run only after activation.'), el('p', { class: 'setup-purpose' }, draft.objective), sequencePreview(preview.steps || preview.definition?.steps || draft.steps), sectionTitle('Scope and permissions', 'Each Agent uses its own grants; this workflow cannot expand them.'), el('div', { class: 'workflow-permissions' }, (permissionsList.length ? permissionsList : draft.steps.filter((step) => step.kind === 'agent')).map((step) => el('div', { class: 'permission-summary' }, el('strong', {}, step.name || step.stepName || draft.steps.find((item) => item.id === step.stepId)?.name || agentFor(step.agentId)?.name || 'Step'), el('p', {}, readableList(step.capabilities || step.allowedCapabilities).map(labelFor).join(' · ') || 'No additional capabilities requested')))), el('div', { class: 'schedule-summary' }, icon('clock', 19), el('p', {}, draft.schedule ? `${scheduleLabel(draft.schedule)}. Overlaps are skipped; catch-up window: ${(draft.schedule.catchupSeconds || 86400) / 3600} hours.` : existing?.activeDefinition?.schedule ? 'Manual start only. Activation stops future weekly occurrences; existing runs keep their captured plan.' : 'Manual start only. No recurring schedule.')), el('details', { class: 'plan-receipt' }, el('summary', {}, `${draft.sourcePolicy?.urls?.length || 0} approved source URLs`), el('ul', { class: 'compact-list' }, (draft.sourcePolicy?.urls || []).map((url) => el('li', {}, safeUrl(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url) : url)))), problems.length > 0 && el('div', { class: 'form-error' }, el('strong', {}, 'The plan needs changes.'), el('ul', {}, problems.map((item) => el('li', {}, item)))), dataNotice('Activation approves bounded research, preparation and handoffs. Publication still requires its own exact owner decision.'), preview.digest && el('details', { class: 'plan-receipt' }, el('summary', {}, 'Definition receipt'), el('code', {}, preview.digest)), errorBox, el('div', { class: 'setup-actions' }, back && button('Edit steps and permissions', back), existing && button('Keep draft and close', () => dialog.close(), 'secondary'), activate)));
+  content.replaceChildren(el('div', { class: 'plan-preview' }, sectionTitle('Preview the sequence', draft.name), existing && dataNotice(existing.activeRevisionId ? 'Draft saved. The active workflow and schedule stay in effect until this replacement is activated.' : 'Draft saved. It will run only after activation.'), el('p', { class: 'setup-purpose' }, draft.objective), sequencePreview(preview.steps || preview.definition?.steps || draft.steps), boundaries, sources, sectionTitle('Scope and permissions', 'Each Agent uses its own grants; this workflow cannot expand them.'), el('div', { class: 'workflow-permissions' }, (permissionsList.length ? permissionsList : draft.steps.filter((step) => step.kind === 'agent')).map((step) => el('div', { class: 'permission-summary' }, el('strong', {}, step.name || step.stepName || draft.steps.find((item) => item.id === step.stepId)?.name || agentFor(step.agentId)?.name || 'Step'), el('p', {}, readableList(step.capabilities || step.allowedCapabilities).map(labelFor).join(' · ') || 'No additional capabilities requested')))), el('div', { class: 'schedule-summary' }, icon('clock', 19), el('p', {}, draft.schedule ? `${scheduleLabel(draft.schedule)}. Overlaps are skipped; catch-up window: ${(draft.schedule.catchupSeconds || 86400) / 3600} hours.` : existing?.activeDefinition?.schedule ? 'Manual start only. Activation stops future weekly occurrences; existing runs keep their captured plan.' : 'Manual start only. No recurring schedule.')), el('details', { class: 'plan-receipt' }, el('summary', {}, `${draft.sourcePolicy?.urls?.length || 0} approved source URLs`), el('ul', { class: 'compact-list' }, (draft.sourcePolicy?.urls || []).map((url) => el('li', {}, safeUrl(url) ? el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url) : url)))), problems.length > 0 && el('div', { class: 'form-error' }, el('strong', {}, 'The plan needs changes.'), el('ul', {}, problems.map((item) => el('li', {}, item)))), dataNotice('Activation approves bounded research, preparation and handoffs. Publication still requires its own exact owner decision.'), preview.digest && el('details', { class: 'plan-receipt' }, el('summary', {}, 'Definition receipt'), el('code', {}, preview.digest)), errorBox, el('div', { class: 'setup-actions' }, back && button('Edit steps and permissions', back), existing && button('Keep draft and close', () => dialog.close(), 'secondary'), activate)));
 }
 async function downloadWorkflowArtifact(artifact) {
   try {
@@ -642,7 +758,7 @@ function workHistory(kind, id) {
 }
 
 function articleProgress(c, fromRun = false) {
-  if (!c?.article) return null;
+  if (!c?.article || c.continuedBy) return null;
   const receipt = state.publications?.find(item => item.id === c.id);
   const social = state.workflowRuns.find(item => item.id === receipt?.socialRunId);
   const manager = agentFor(c.article.agentId)?.name ?? 'Assigned manager';
@@ -702,7 +818,7 @@ function runConversation(run, definition) {
     const decision = run.decisions?.[round];
     if (decision) {
       const target = definition.steps.find(step => step.id === decision.targetStepId);
-      const choice = decision.choice === 'rework' ? 'You requested changes from ' + (agentFor(target?.agentId)?.name || target?.name || 'the team') :
+      const choice = decision.choice === 'rework' ? (decision.answersAttemptId ? 'You answered ' : 'You requested changes from ') + (agentFor(target?.agentId)?.name || target?.name || 'the team') :
         decision.choice === 'accept' ? 'You accepted the preparation' : 'You rejected the preparation';
       items.push(el('section', { class: 'panel decision-receipt' }, el('h3', {}, choice), el('p', { class: 'field-hint' }, when(decision.at)),
         decision.note && el('blockquote', {}, decision.note)));
@@ -718,9 +834,17 @@ function renderWorkflowRun(id) {
   const agentSteps = (definition.steps || []).filter((step) => step.kind === 'agent');
   const reworkTarget = el('select', { 'aria-label': 'Restart rework from step' }, agentSteps.map((step) => el('option', { value: step.id }, step.name))); reworkTarget.value = agentSteps.at(-1)?.id || '';
   const note = el('textarea', { rows: 3, placeholder: 'Record your judgment or explain the requested changes.', 'aria-label': 'Workflow review note', oninput: (event) => state.reviewNotes.set(`run:${id}`, event.target.value) }); note.value = state.reviewNotes.get(`run:${id}`) || '';
+  const answering = run.status === 'waiting_answer';
+  if (answering) {
+    reworkTarget.value = definition.steps[run.stepIndex].id;
+    note.placeholder = 'Answer the blocking questions above. Keep the approved scope and permissions.';
+    note.maxLength = 4000;
+    note.setAttribute('aria-label', 'Your answer');
+  }
   const review = async (choice) => {
+    if (answering && choice === 'rework' && !note.value.trim()) { note.focus(); toast('Enter your answer to continue.', true); return; }
     if (state.pending.has(id)) return; state.pending.add(id); render();
-    try { await workspaceAction(`/api/workflow-runs/${encodeURIComponent(id)}/review`, { choice, expectedRevision: run.revision, actionDigest: run.reviewDigest, note: note.value.trim(), ...(choice === 'rework' ? { targetStepId: reworkTarget.value } : {}) }, choice === 'accept' ? 'Prepared work accepted. Nothing was published.' : choice === 'rework' ? 'Bounded rework requested.' : 'Prepared work rejected.'); }
+    try { await workspaceAction(`/api/workflow-runs/${encodeURIComponent(id)}/review`, { choice, expectedRevision: run.revision, actionDigest: run.reviewDigest, note: note.value.trim(), ...(choice === 'rework' ? { targetStepId: reworkTarget.value } : {}) }, choice === 'accept' ? 'Prepared work accepted. Nothing was published.' : choice === 'rework' ? 'Bounded rework requested.' : 'Prepared work rejected.'); state.reviewNotes.delete('run:' + id); }
     catch (error) { toast(error.message, true); }
     finally { state.pending.delete(id); render(); }
   };
@@ -728,7 +852,8 @@ function renderWorkflowRun(id) {
   accept.disabled = rework.disabled = reject.disabled = state.pending.has(id) || !run.reviewDigest;
   rework.disabled ||= Number(run.reworkCount || 0) >= (definition.limits?.maxRework ?? 2);
   reworkTarget.disabled = rework.disabled;
-  const articles = state.cases.filter(item => item.article?.runId === id);
+  if (answering) rework.textContent = 'Answer and retry step';
+  const articles = state.cases.filter(item => !item.continuedBy && item.article?.runId === id);
   const developer = articles.length > 0;
   const source = state.cases.find(item => state.publications?.some(p => p.id === item.id && p.socialRunId === id));
   const editorial = projectFor(run.domainId)?.publishing && run.results?.some(result => result.output?.topics?.length);
@@ -738,7 +863,7 @@ function renderWorkflowRun(id) {
   return el('div', { class: 'page' }, el('a', { class: 'back-link', href: '#workflows' }, '← Workflows'),
     heading(projectFor(run.domainId)?.name || 'DOMAIN WORK', run.title || run.definition?.name || flowName(workflow || {}),
       'Agent handoffs and your decisions in order.', statusBadge(run.status)),
-    coordinatorStatus(), sequencePreview(definition.steps || []),
+    workPanel({ state, el, icon, button }, 'run', run.id), coordinatorStatus(),
     el('div', { class: 'run-summary panel' }, el('span', {}, 'Step ' + (Number(run.stepIndex || 0) + 1)),
       el('span', {}, (run.reworkCount || 0) + ' of ' + (definition.limits?.maxRework ?? 2) + ' rework cycles used'), el('span', {}, 'Revision ' + run.revision)),
     (run.error || run.blockedReason || run.reason) && errorPanel({ message: run.error?.message || run.error || run.blockedReason || run.reason }),
@@ -750,6 +875,13 @@ function renderWorkflowRun(id) {
       sectionTitle('Ready to write', 'Your acceptance saved the editorial direction. Choose the article and assign the Developer to prepare a patch.', assign)),
     runConversation(run, definition),
     !run.results?.length && el('div', { class: 'panel' }, empty('Results will appear here', run.status === 'blocked' ? 'Resolve the recorded prerequisite to continue.' : 'The work record is saved independently of this browser.')),
+    answering && el('section', { class: 'panel workflow-review' },
+      sectionTitle('Your answer is needed', rework.disabled && !state.pending.has(id)
+        ? 'The rework limit has been reached. Reject this run and revise the workflow before starting again.'
+        : 'Your answer returns to ' + definition.steps[run.stepIndex].name + '. Retrying uses one rework cycle. The next step waits for a new result.'),
+      !rework.disabled && note, el('div', { class: 'setup-actions' }, reject, rework)),
+    run.status === 'blocked' && run.results?.at(-1)?.output?.openQuestions?.some(q => q.blocking) &&
+      dataNotice('This earlier run ended with open questions. Add your answers to the workflow brief before starting another run.'),
     run.status === 'waiting_review' && el('section', { class: 'panel workflow-review' },
       sectionTitle('Your review', editorial ? 'Assign a Developer to write the post, or save this decision without starting work.' : 'Acceptance records this preparation. It does not publish a post.'),
       setupField('Start requested rework from', reworkTarget, 'The selected step and following steps run again within the rework limit.'), note,
@@ -758,7 +890,7 @@ function renderWorkflowRun(id) {
 }
 function navItem(label, symbol, view, count) {
   const current = route();
-  return el('a', { class: `nav-item ${current.view === view || (view === 'work' && current.view === 'case') ? 'active' : ''}`, href: `#${view}`, 'aria-current': current.view === view ? 'page' : undefined }, icon(symbol, 20), el('span', {}, label), count ? el('span', { class: 'nav-count' }, count) : null);
+  return el('a', { class: `nav-item ${current.view === view || (view === 'work' && ['case', 'graph', 'graphs'].includes(current.view)) ? 'active' : ''}`, href: `#${view}`, 'aria-current': current.view === view ? 'page' : undefined }, icon(symbol, 20), el('span', {}, label), count ? el('span', { class: 'nav-count' }, count) : null);
 }
 function syncNavigation() {
   const hidden = window.matchMedia('(max-width: 740px)').matches && !document.body.classList.contains('nav-open');
@@ -779,12 +911,12 @@ function renderChrome() {
     el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('img', { class: 'brand-mark', src: '/workchoir.svg', alt: '' }), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
     el('div', { class: 'workspace-label' }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Personal workspace'), el('span', {}, 'Powered by WorkChoir'))),
     el('div', { class: 'nav-label' }, 'WORKSPACE'),
-    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Agents', 'people', 'agents'), navItem('Workflows', 'layers', 'workflows'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
+    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Agents', 'people', 'agents'), navItem('Workflows', 'layers', 'workflows'), navItem('Workers', 'clock', 'workers'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
     el('div', { class: 'sidebar-project-heading' }, el('div', { class: 'nav-label' }, 'YOUR DOMAINS'), el('span', {}, state.projects.length)),
-    el('nav', { class: 'project-nav', 'aria-label': 'Domains' }, state.projects.map((p) => el('a', { href: `#domain/${encodeURIComponent(p.id)}`, class: `project-nav-item ${['domain', 'backlog', 'lifecycles', 'guide'].includes(current.view) && current.id === p.id ? 'active' : ''}`, 'aria-current': ['domain', 'backlog', 'lifecycles', 'guide'].includes(current.view) && current.id === p.id ? 'page' : undefined }, projectMark(p, true), el('span', {}, p.name), (caseList(p.id).some((c) => c.status === 'review_ready') || domainRuns(p.id).some((run) => run.status === 'waiting_review')) && el('span', { class: 'project-notification', 'aria-label': 'Review waiting' })))),
+    el('nav', { class: 'project-nav', 'aria-label': 'Domains' }, state.projects.map((p) => el('a', { href: `#domain/${encodeURIComponent(p.id)}`, class: `project-nav-item ${['domain', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'active' : ''}`, 'aria-current': ['domain', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'page' : undefined }, projectMark(p, true), el('span', {}, p.name), (caseList(p.id).some(needsReview) || domainRuns(p.id).some(ownerDecision)) && el('span', { class: 'project-notification', 'aria-label': 'Review waiting' })))),
     el('div', { class: 'sidebar-bottom' }, el('div', { class: 'local-indicator' }, icon('lock', 15), 'Your local workspace'), el('p', {}, 'Prepared here. Decided by you.'), el('div', { class: 'sidebar-version' }, el('span', {}, 'REFERENCE APP'), el('span', {}, 'v0.1'))),
   );
-  const titles = { backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
+  const titles = { goals: 'Goals & lessons', thread: 'Work thread', workers: 'Workers', graphs: 'Work graphs', graph: 'Work graph', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
   const mobile = button('', () => { setNavigation(!document.body.classList.contains('nav-open')); if (document.body.classList.contains('nav-open')) closeNav.focus(); }, 'icon-button mobile-menu', 'menu');
   mobile.setAttribute('aria-label', 'Toggle navigation'); mobile.setAttribute('aria-controls', 'sidebar'); mobile.setAttribute('aria-expanded', String(document.body.classList.contains('nav-open')));
   $('#topbar').replaceChildren(el('div', { class: 'breadcrumbs' }, mobile, el('span', { class: 'breadcrumb-root' }, 'Workspace'), icon('chevron', 13), el('span', {}, titles[current.view] || 'Portfolio')), el('div', { class: 'topbar-actions' }, el('span', { class: 'environment-tag' }, el('span', { class: 'connection-dot demo' }), state.mode === 'demo' ? 'DEMO WORKSPACE' : 'LOCAL WORKSPACE'), button('New work', () => openNewWork(['domain','backlog','lifecycles','guide'].includes(current.view) ? current.id : undefined), 'primary compact', 'plus')));
@@ -795,7 +927,7 @@ function workRow(c) {
   return el('a', { class: 'work-row', href: `#case/${encodeURIComponent(c.id)}` }, el('div', { class: 'work-row-icon' }, icon(workflow?.icon || 'code', 19)), el('div', { class: 'work-row-info' }, el('strong', {}, c.title), el('span', {}, project?.name || c.projectId, el('span', { class: 'dot-divider' }, '·'), workflow?.name || c.workflowId)), workStatus(c), el('time', { datetime: c.updatedAt, class: 'work-time' }, relativeTime(c.updatedAt)), icon('chevron', 17));
 }
 function projectCard(project) {
-  const cases = caseList(project.id); const reviews = cases.filter((c) => c.status === 'review_ready').length + domainRuns(project.id).filter((run) => run.status === 'waiting_review').length;
+  const cases = caseList(project.id); const reviews = cases.filter(needsReview).length + domainRuns(project.id).filter(ownerDecision).length;
   const ready = project.enabled !== false && (domainAgents(project.id).some((agent) => agent.state === 'active') || (hasPreparationRepository(project) && (project.executor === 'demo' || state.capabilities.codexAvailable)));
   return el('a', { class: 'project-card', href: `#domain/${encodeURIComponent(project.id)}` }, el('div', { class: 'project-card-top' }, projectMark(project), tag(project.archetype || 'Domain')), el('h3', {}, project.name), el('p', { class: 'project-objective' }, project.objective), el('div', { class: 'project-card-work' }, el('span', {}, icon('work', 14), `${cases.length + domainRuns(project.id).length} work items`), reviews ? el('span', { class: 'review-count' }, `${reviews} to review`) : el('span', { class: 'muted' }, ready ? 'Ready when you are' : 'Setup needed')), el('div', { class: 'project-card-bottom' }, executorBadge(project), icon('arrow', 19)));
 }
@@ -835,8 +967,12 @@ function renderProject(id) {
     hasPreparationRepository(domain) && el('section', { class: 'domain-section' }, sectionTitle('Preparation workflows', 'Existing bounded preparation adapters.'), el('div', { class: 'role-grid' }, state.workflows.filter((workflow) => domain.executor === 'demo' || workflow.id === 'development').map((workflow) => roleCard(workflow, domain)))),
     el('section', { class: 'domain-section' }, sectionTitle('Bound resources', 'Resources are configured privately and granted explicitly to each Agent.'), el('div', { class: 'resource-list panel' }, domain.resources?.length ? domain.resources.map((resource) => el('div', { class: 'resource-row' }, icon(resource.kind === 'repository' ? 'github' : 'file', 18), el('div', {}, el('strong', {}, resource.name || resource.id), el('p', {}, labelFor(resource.kind))), tag(resource.enabled === false ? 'Disabled' : 'Configured'))) : el('p', { class: 'panel-empty' }, 'No resources are bound to this Domain yet.'))));
 }
-function renderWork() {
-  const node = el('div', { class: 'page' }, heading('THE WORKBENCH', 'All work', 'A record of what is being prepared, what needs a decision, and what you have reviewed.'));
+function renderWork(grouped = false) {
+  const switchView = el('a', { class: 'button secondary', href: grouped ? '#work' : '#graphs' },
+    icon(grouped ? 'layers' : 'graph', 16), grouped ? 'All records' : 'Work graphs');
+  const node = el('div', { class: 'page' }, heading('THE WORKBENCH', grouped ? 'Work graphs' : 'All work',
+    grouped ? 'Each row groups a workflow with its workers, retries and decisions.'
+      : 'A record of what is being prepared, what needs a decision, and what you have reviewed.', switchView));
   const list = el('div', { class: 'panel work-list' });
   const select = el('select', { class: 'filter-select', 'aria-label': 'Filter work by Domain' }, el('option', { value: '' }, 'All Domains'), state.projects.map((p) => el('option', { value: p.id }, p.name)));
   select.value = state.workFilter.project;
@@ -844,22 +980,26 @@ function renderWork() {
   let selected = state.workFilter.status;
   const update = () => {
     state.workFilter = { project: select.value, status: selected };
-    const workflowItems = domainRuns(select.value).filter((run) => selected === 'all' || (selected === 'active' ? ['queued', 'running'].includes(run.status) : selected === 'review' ? run.status === 'waiting_review' : !['queued', 'running', 'waiting_review'].includes(run.status)));
-    const items = caseList(select.value).filter((c) => selected === 'all' || (selected === 'active' ? workInProgress(c) : selected === 'review' ? c.status === 'review_ready' : !workInProgress(c) && c.status !== 'review_ready'));
-    list.replaceChildren(...(items.length || workflowItems.length ? [...workflowItems.map(workflowRunRow), ...items.map(workRow)] : [empty('No work in this view', 'A new objective is a good place to start.', button('New work', () => openNewWork(select.value || undefined), 'secondary', 'plus'))]));
+    const rows = grouped ? graphRows({ state, el, icon }, select.value, selected) : records();
+    list.replaceChildren(...(rows.length ? rows : [empty('No work in this view', 'A new objective is a good place to start.', button('New work', () => openNewWork(select.value || undefined), 'secondary', 'plus'))]));
     [...filter.children].forEach((b) => { b.classList.toggle('active', b.dataset.filter === selected); b.setAttribute('aria-pressed', String(b.dataset.filter === selected)); });
   };
-  for (const [value, label] of [['all', 'All work'], ['active', 'In progress'], ['review', 'To review'], ['finished', 'Finished']]) filter.append(el('button', { type: 'button', 'data-filter': value, onclick: () => { selected = value; update(); } }, label));
+  function records() {
+    const workflowItems = domainRuns(select.value).filter((run) => selected === 'all' || (selected === 'active' ? ['queued', 'running'].includes(run.status) : selected === 'review' ? ownerDecision(run) : selected === 'attention' ? ['waiting_answer', 'blocked', 'failed', 'reconciliation_required'].includes(run.status) : ['accepted', 'rejected', 'no_change', 'canceled', 'expired'].includes(run.status)));
+    const items = caseList(select.value).filter((c) => selected === 'all' || (selected === 'active' ? workInProgress(c) : selected === 'review' ? needsReview(c) : selected === 'attention' ? needsAttention(c) : !needsAttention(c) && !workInProgress(c) && !needsReview(c)));
+    return [...workflowItems.map(workflowRunRow), ...items.map(workRow)];
+  }
+  for (const [value, label] of [['all', 'All work'], ['active', 'In progress'], ['review', 'To review'], ['attention', 'Needs attention'], ['finished', 'Finished']]) filter.append(el('button', { type: 'button', 'data-filter': value, onclick: () => { selected = value; update(); } }, label));
   select.addEventListener('change', update); update();
   node.append(el('div', { class: 'work-toolbar' }, filter, select), list); return node;
 }
 function renderReviews() {
   const cases = reviewCases();
   return el('div', { class: 'page' }, heading('THE HUMAN HANDOFF', 'Your judgment belongs here.', 'Inspect the evidence, understand the impact, and decide what happens next.'),
-    el('div', { class: 'review-explainer' }, icon('shield', 23), el('div', {}, el('strong', {}, 'Accept the prepared result. Keep the final say.'), el('p', {}, 'Your decision is bound to this exact revision and evidence. Acceptance records a review milestone; merging, deployment, and publication remain separate actions.'))),
-    sectionTitle('Waiting for review', `${cases.length + workflowReviewRuns().length} prepared results`),
+    el('div', { class: 'review-explainer' }, icon('shield', 23), el('div', {}, el('strong', {}, 'Review what happens next.'), el('p', {}, 'Approve a design to begin implementation, answer a question to retry its step, or review an exact patch. Opening a PR and publishing require separate decisions.'))),
+    sectionTitle('Waiting for review', `${cases.length + workflowReviewRuns().length} pending decisions`),
     workflowReviewRuns().length > 0 && el('div', { class: 'panel workflow-review-list' }, workflowReviewRuns().map(workflowRunRow)),
-    cases.length ? el('div', { class: 'review-grid' }, cases.map((c) => el('a', { class: 'review-card panel', href: `#case/${encodeURIComponent(c.id)}` }, el('div', { class: 'review-card-top' }, projectMark(projectFor(c.projectId), true), el('span', {}, projectFor(c.projectId)?.name || c.projectId), statusBadge(c.status)), el('h2', {}, c.title), el('p', {}, c.summary || c.objective), el('div', { class: 'review-card-footer' }, el('span', {}, `Revision ${c.revision} · ${relativeTime(c.updatedAt)}`), el('span', { class: 'text-link' }, 'Open review', icon('arrow', 17)))))) : workflowReviewRuns().length ? null : el('div', { class: 'panel' }, empty('A clear inbox.', 'Prepared work will arrive here with a diff and validation evidence. You’ll decide when it is ready.', button('Explore your Domains', () => navigate('portfolio'), 'secondary', 'arrow'))),
+    cases.length ? el('div', { class: 'review-grid' }, cases.map((c) => el('a', { class: 'review-card panel', href: `#case/${encodeURIComponent(c.id)}` }, el('div', { class: 'review-card-top' }, projectMark(projectFor(c.projectId), true), el('span', {}, projectFor(c.projectId)?.name || c.projectId), statusBadge(c.status)), el('h2', {}, c.title), el('p', {}, c.question || c.summary || c.objective), el('div', { class: 'review-card-footer' }, el('span', {}, `Revision ${c.revision} · ${relativeTime(c.updatedAt)}`), el('span', { class: 'text-link' }, c.question ? 'Open question' : 'Open review', icon('arrow', 17)))))) : workflowReviewRuns().length ? null : el('div', { class: 'panel' }, empty('A clear inbox.', 'Prepared work will arrive here with a diff and validation evidence. You’ll decide when it is ready.', button('Explore your Domains', () => navigate('portfolio'), 'secondary', 'arrow'))),
   );
 }
 function renderCapabilities() {
@@ -870,9 +1010,280 @@ function renderCapabilities() {
     state.limitations.length > 0 && el('details', { class: 'limitations panel' }, el('summary', {}, 'About this local reference application'), el('ul', {}, state.limitations.map((item) => el('li', {}, typeof item === 'string' ? item : item.message || JSON.stringify(item))))),
   );
 }
+const sourceLabel = info => info.origin === 'github' ? 'GitHub main' : 'Local HEAD';
+const shortCommit = sha => el('code', { title: sha }, sha.slice(0, 8));
+const getSource = data => api('/api/development/preflight', { method: 'POST', body: JSON.stringify(data) });
+const missingModules = info => info.dependencies?.filter(item => !item.available) || [];
+
+function sourceSummary(info, previous) {
+  const differs = previous && previous !== info.base;
+  const missing = missingModules(info);
+  const localDiffers = info.local !== info.base;
+  return el('div', { class: 'source-summary' + (differs || missing.length ? ' needs-check' : '') },
+    el('div', { class: 'source-heading' }, icon(missing.length ? 'shield' : 'code', 17),
+      el('strong', {}, sourceLabel(info)), shortCommit(info.base),
+      differs && el('span', {}, 'Previously ', shortCommit(previous))),
+    localDiffers && el('p', {}, 'Your checkout is at ', shortCommit(info.local), '. Preparation uses GitHub main in a separate copy. Local-only commits stay on your machine.'),
+    info.dirty && el('p', {}, 'Local edits detected. Uncommitted files are excluded.'),
+    info.dependencies === null && el('p', {}, 'Pinned dependencies will be checked after fetching the commit, before the Agent runs.'),
+    info.dependencies?.length > 0 && el('p', {}, missing.length ? 'Set up these trusted submodules at the listed revisions, then check again.' : 'Pinned dependencies available locally.'),
+    info.dependencies?.map(item => el('div', { class: 'module-pin' }, icon(item.available ? 'check' : 'clock', 14), item.path, shortCommit(item.pin))));
+}
+
+function currentPlan(c) {
+  return c.deliveryPart && state.cases.find(item =>
+    item.id === c.deliveryPart.parentId && item.revisionTarget?.changeId === c.id && item.revisionTarget.changeRevision === c.revision);
+}
+
+function continuationDialog(c, plan, revise = false) {
+  const answering = c.status === 'waiting_answer' && c.question;
+  const { dialog, content } = setupShell(revise ? 'Revise whole plan' : answering ? 'Answer Developer' : 'Continue Developer work',
+    plan ? plan.title + ' · Change ' + (c.deliveryPart.index + 1) + ' of ' + c.deliveryPart.total + ' · ' + c.deliveryPart.change.title
+      : 'Keep the original brief, issue and attached files. Each attempt has its own evidence, review and release decision.');
+  const note = el('textarea', { id: 'continue-note', rows: 5, maxlength: 2000, placeholder: 'What should the Agent change or check this time?' });
+  if (answering) note.placeholder = 'Give your decision or explain what should change.';
+  else note.value = state.reviewNotes.get(c.id) || c.decision?.note || c.feedback || plan?.feedback || '';
+  let explicit = revise;
+  let selected = revise ? 'revise' : '';
+  let sending = false;
+  const load = async () => {
+    content.replaceChildren(el('p', { role: 'status' }, 'Checking the latest revision…'));
+    let info;
+    try { info = await getSource({ caseId: c.id }); }
+    catch (error) { content.replaceChildren(errorPanel(error, load)); return; }
+    if (!content.isConnected || !dialog.open) return;
+    const canApply = c.recoveryOptions.includes('reapply') && info.base !== c.baseCommit;
+    const mode = el('select', { id: 'continue-mode' },
+      canApply && el('option', { value: 'reapply' }, 'Reapply patch without a model'),
+      el('option', { value: 'prepare' }, c.deliveryPart ? 'Retry this change within approved files' : 'Prepare again from the brief'),
+      plan && el('option', { value: 'revise' }, 'Revise whole plan'));
+    if (selected && (selected !== 'reapply' || canApply)) mode.value = selected;
+    const hint = el('p', { class: 'field-hint' });
+    const detail = el('p', { class: 'field-hint' });
+    const impact = el('div', { role: 'status' });
+    const label = el('label', { for: note.id });
+    const noteField = el('div', { class: 'form-field' }, label, note);
+    const errorBox = el('div', { role: 'alert' });
+    const submit = button('Create new attempt', async () => {
+      if (submit.disabled || sending) return;
+      const replan = mode.value === 'revise';
+      sending = true;
+      sync();
+      dialog.setAttribute('aria-busy', 'true');
+      try {
+        const path = replan ? plan.id + '/plan' : c.id + '/continue';
+        const payload = replan
+          ? { revise: plan.revisionTarget, expectedRevision: plan.revision, expectedBase: info.base, note: note.value.trim() }
+          : { mode: mode.value, expectedRevision: c.revision, expectedBase: info.base,
+            actionDigest: c.evidence?.digest, note: mode.value === 'prepare' ? note.value : '' };
+        const result = await api('/api/cases/' + path, { method: 'POST', body: JSON.stringify(payload) });
+        dialog.close();
+        navigate('case', result.case.id);
+        await reloadWorkspace();
+        toast(replan ? 'Research started. Review the revised design before implementation.' : 'Opened a linked attempt. Review the new evidence before release.');
+      } catch (error) {
+        errorBox.replaceChildren(errorPanel(error, load));
+      } finally {
+        sending = false;
+        dialog.removeAttribute('aria-busy');
+        sync();
+      }
+    }, 'primary');
+    const again = button('Check again', load, 'secondary');
+    function sync() {
+      const reason = plan && planImpact(c, note.value);
+      if (plan && !explicit) mode.value = reason ? 'revise' : 'prepare';
+      selected = mode.value;
+      const transfer = selected === 'reapply';
+      const replan = selected === 'revise';
+      mode.disabled = note.disabled = again.disabled = sending;
+      noteField.hidden = transfer;
+      label.textContent = replan ? 'Direction for the plan' : answering ? 'Your answer' : 'Instructions for this attempt';
+      const checking = c.deliveryPart && selected === 'prepare' && note.value.trim();
+      const advice = reason && !transfer ? reason + ' Rerun research and design, then review the new plan before implementation.' : '';
+      if (impact.textContent !== advice) impact.replaceChildren(...(advice ? [el('p', { class: 'inline-note' }, advice)] : []));
+      detail.textContent = transfer ? 'Try the previous patch on the current revision. Overlapping edits stop the attempt. Repeat any build and behavior checks.'
+        : replan ? 'Your direction takes priority over conflicting parts of the original brief. Two read-only sessions use the attached files and current main to research and design a replacement.'
+        : c.deliveryPart ? 'The approved architecture and file list stay fixed.' + (plan ? ' Choose Revise whole plan for a different approach.' : '')
+        : 'Run the configured Agent in a fresh checkout. The previous patch is kept in history. Live preparation uses provider quota.';
+      hint.textContent = replan ? 'Starting research retires the old plan and its open change. Your history and merged work stay intact. Implementation waits for new approval. Both sessions use provider quota.'
+        : answering ? 'A read-only session checks your answer against the plan. If it fits, a fresh worker retries this change. Both use provider quota. Patch acceptance and release need separate decisions.'
+        : checking ? 'One read-only session checks your direction first. If it fits, a second session prepares this change. If it changes an earlier decision, work stops for you to revise the plan. Both sessions use provider quota.'
+        : 'The current attempt becomes read-only. This action never pushes, opens a PR or approves a merge.';
+      submit.textContent = replan ? 'Start research and design' : answering ? 'Answer and retry change' : checking ? 'Check scope and retry' : c.deliveryPart && !transfer ? 'Retry this change' : 'Create new attempt';
+      submit.disabled = sending || !selected || ((replan || answering) && !note.value.trim()) ||
+        (!transfer && (missingModules(info).length > 0 || (state.mode !== 'demo' && !state.capabilities.codexAvailable)));
+    }
+    mode.addEventListener('change', () => { explicit = true; sync(); });
+    note.oninput = sync;
+    content.replaceChildren(...(answering ? [el('div', { class: 'result-text' }, c.question)] : []), sourceSummary(info, c.baseCommit),
+      !revise && el('div', { class: 'form-field' }, el('label', { for: mode.id }, plan ? 'Scope' : 'Preparation method'), mode), detail,
+      noteField, impact, hint, errorBox, el('div', { class: 'continuation-actions' }, again, submit));
+    sync();
+  };
+  load();
+}
+
+function retryPublication(c) {
+  const r = c.release;
+  const { dialog, content } = setupShell('Retry publication',
+    r.repository + ' → ' + r.baseBranch + ' · Approved commit ' + r.commitSha.slice(0, 8));
+  const scope = { actionDigest: r.actionDigest, commitSha: r.commitSha };
+  const check = async () => {
+    content.replaceChildren(el('p', { role: 'status' }, 'Checking the saved commit, permissions, branch and pull requests on GitHub…'));
+    let result;
+    try {
+      result = await api('/api/cases/' + c.id + '/release/check-retry', {
+        method: 'POST', body: JSON.stringify({ ...scope, expectedRevision: c.revision })
+      });
+    } catch (error) {
+      if (!content.isConnected || !dialog.open) return;
+      content.replaceChildren(errorPanel(error), el('p', {}, 'The approved commit is still saved. Nothing was published by this check.'),
+        button('Check permissions again', check, 'secondary', 'refresh'));
+      return;
+    }
+    if (!content.isConnected || !dialog.open) return;
+    const { mode, number, workflowScope, workflowChanges } = result.inspection;
+    const kind = r.draft ? 'draft PR' : 'PR';
+    const action = mode === 'link' ? 'Link PR #' + number : mode === 'create' ? 'Open ' + kind : 'Push and open ' + kind;
+    const confirm = button(action, () => {
+      if (confirm.disabled) return;
+      confirm.disabled = true;
+      dialog.close();
+      submitRelease(c, 'retry', { ...scope, mode, number });
+    }, 'primary', 'github');
+    content.replaceChildren(
+      el('strong', {}, mode === 'link' ? 'Matching pull request found' : mode === 'create' ? 'Approved commit already on GitHub' : 'Ready to retry'),
+      el('p', {}, mode === 'link' ? 'WorkChoir will track the existing pull request. No new branch or PR will be created.'
+        : mode === 'create' ? 'The branch already points to this commit. Only the missing ' + kind + ' will be opened.'
+        : 'No branch or pull request was found. WorkChoir will push the saved commit and open a ' + kind + ' without running the Developer again.'),
+      el('div', { class: 'scope-paths' }, el('code', {}, r.branch)),
+      el('p', {}, 'Verified the approved patch and the base commit ', shortCommit(r.baseCommit), '.',
+        workflowChanges && (workflowScope ? ' GitHub Actions workflow permission confirmed.' : ' GitHub did not report OAuth scopes. Workflow access may still be required.')),
+      el('p', { class: 'inline-note' }, r.autoMerge ? 'Automatic merge remains authorized when CI and GitHub requirements pass.' : 'Automatic merge is off. You control the merge on GitHub.'),
+      el('div', { class: 'continuation-actions' }, button('Cancel', () => dialog.close()), confirm));
+  };
+  check();
+}
+
+function publicationRecovery(c) {
+  const retry = button('Retry publication', () => retryPublication(c), 'primary compact', 'refresh');
+  retry.disabled = state.pending.has(c.id) || state.releaseUnknown.has(c.id) || Boolean(state.connection);
+  return el('section', { class: 'panel attempt-panel attention' },
+    el('div', { class: 'attempt-title' }, el('h3', {}, 'Commit saved · Publication stopped'), retry),
+    el('p', {}, 'Change ', shortCommit(c.release.commitSha), ' is safe locally. Retry checks GitHub first. You confirm before anything is published.'),
+    c.release.failureCode === 'release_workflow_permission' && el('p', {}, c.release.reason));
+}
+
+function questionPanel(c) {
+  const plan = currentPlan(c);
+  const answer = button('Answer Developer', () => continuationDialog(c, plan), 'primary compact', 'people');
+  answer.disabled = !plan || Boolean(state.connection);
+  return el('section', { class: 'panel attempt-panel attention', 'aria-label': 'Developer question' },
+    el('div', { class: 'attempt-title' }, el('h3', {}, 'The Developer needs your answer')),
+    el('p', { class: 'result-text' }, c.question),
+    el('div', { class: 'continuation-actions' }, answer, plan && button('Revise whole plan', () => continuationDialog(c, plan, true), 'secondary compact', 'design')),
+    el('p', { class: 'field-hint' }, plan ? 'The change stays paused until you respond. Answer within the approved scope or revise the plan to change it.' : 'Refresh the plan to check which change is current.'));
+}
+
+function nextStep(c) {
+  const release = c.release;
+  const current = c.recoveryOptions?.length;
+  const link = (id, label) => el('a', { class: 'continuation-link', href: '#case/' + id }, label, icon('arrow', 15));
+  const failed = c.evidence?.checks?.find(check => check.independent && check.status === 'fail');
+  const issue = release?.state === 'blocked' && !release.pr;
+  if (!c.workflowRunId && !c.continuedBy && !current && !c.recoveryOf && !c.criteria && !c.baseCommit) return null;
+  let title = 'Preparation details';
+  if (c.continuedBy) title = 'Continued in another attempt';
+  else if (issue) title = current ? 'Release stopped before push' : 'Check GitHub before proceeding';
+  else if (failed || c.status === 'rework') title = 'Changes needed';
+  else if (c.status === 'failed') title = 'Preparation stopped';
+  else if (c.status === 'accepted' && !release) title = 'Patch accepted';
+  else if (c.status === 'review_ready') title = 'Check the prepared result';
+  const actions = el('div', { class: 'continuation-actions' });
+  const result = el('div', { 'aria-live': 'polite' });
+  const plan = currentPlan(c);
+  const previous = c.recoveryOf && state.cases.find(item => item.id === c.recoveryOf);
+  const impact = plan && planImpact(c, c.decision?.note || c.feedback);
+  if (impact) title = 'Revisit the plan';
+  const recheck = c.canRecheck && plan;
+  if (recheck) {
+    title = 'Worker finished · Patch too large to review';
+    const retry = button('Recheck saved work', async () => {
+      if (retry.disabled) return;
+      retry.disabled = true;
+      result.textContent = 'Checking the original files, attachments and approved scope…';
+      try {
+        await workspaceAction('/api/cases/' + c.id + '/recheck', { expectedRevision: c.revision }, 'Saved work rechecked. Inspect the patch and checks before deciding.');
+      } catch (error) {
+        result.replaceChildren(errorPanel(error));
+        retry.disabled = false;
+      }
+    }, 'primary compact', 'refresh');
+    retry.disabled = Boolean(state.connection);
+    actions.append(retry);
+  }
+  if (current && !c.continuedBy) {
+    const resume = button(issue && release.observedBase ? 'Refresh against main' : 'Continue work', () => continuationDialog(c, plan),
+      (issue || failed || c.status === 'rework' ? 'primary' : 'secondary') + ' compact', 'refresh');
+    const check = button('Check source', checkSource, 'secondary compact');
+    async function checkSource() {
+      if (check.disabled) return;
+      check.disabled = true;
+      try {
+        const info = await getSource({ caseId: c.id });
+        const changed = c.baseCommit && info.base !== c.baseCommit;
+        const page = result.closest('.detail-page');
+        const action = page?.querySelector('[data-current-source]');
+        if (action) action.disabled = changed || action.dataset.currentSource === 'disabled';
+        if (changed) {
+          resume.textContent = info.origin === 'github' ? 'Refresh against main' : 'Refresh against HEAD';
+          result.replaceChildren(dataNotice('The source has moved. Start a new attempt and review it against the latest commit.'), sourceSummary(info, c.baseCommit));
+        } else {
+          if (!issue) resume.textContent = 'Continue work';
+          result.replaceChildren(sourceSummary(info, c.baseCommit));
+        }
+      } catch (error) { result.replaceChildren(errorPanel(error)); }
+      finally { check.disabled = false; }
+    }
+    actions.append(resume);
+    if (plan) actions.append(button('Revise whole plan', () => continuationDialog(c, plan, true), 'secondary compact', 'design'));
+    actions.append(check);
+    if (!release && !failed && c.baseCommit && !state.pending.has(c.id) && ['accepted', 'review_ready'].includes(c.status)) void checkSource();
+  }
+  return el('section', { class: 'panel attempt-panel' + (!c.continuedBy && (issue || failed || c.error) ? ' attention' : '') },
+    el('div', { class: 'attempt-title' }, el('h3', {}, title), c.baseCommit && el('span', {}, 'Base ', shortCommit(c.baseCommit)), release?.observedBase && el('span', {}, 'GitHub main ', shortCommit(release.observedBase))),
+    recheck && el('p', {}, 'The patch reached the review limit. Recheck the same work without starting a worker. If a new ignored .build/ folder is outside the plan, Home Lab keeps it in the original checkout and reviews a separate copy. If the patch is still too large, split this change with Revise whole plan.'),
+    c.evidence?.retainedOutput && el('details', {}, el('summary', {}, 'Kept ' + c.evidence.retainedOutput.files + ' build files outside the patch'), el('code', {}, c.evidence.retainedOutput.path)),
+    c.continuedBy ? link(c.continuedBy, state.cases.some(item => item.id === c.continuedBy && item.revisesChange === c.id) ? 'Open revised plan' : 'Open the next attempt') :
+      issue && current ? el('p', {}, 'The original authorization is closed. No PR was opened. Prepare a new attempt on the current revision and review it separately.') :
+        failed ? el('p', {}, failed.detail) :
+          !impact && !c.workflowRunId && c.status === 'rework' && el('p', {}, 'Your feedback is saved. Continue work to run another preparation.'),
+    c.expectedOutcome && el('p', {}, el('strong', {}, labelFor(c.expectedOutcome)), c.criteria && ' · ' + c.criteria),
+    impact ? el('p', { class: 'inline-note' }, impact, ' Rerun research and design, then review the new plan before implementation.')
+      : c.deliveryPart && current && el('p', {}, 'A retry keeps the approved architecture and files.', plan && ' For a new framework or a wider scope, revise the whole plan.'),
+    previous?.question && el('details', {}, el('summary', {}, 'Previous Developer question'), el('p', {}, previous.question)),
+    c.feedback && el('p', {}, previous?.question ? 'Your answer · ' : 'Owner feedback · ', c.feedback),
+    c.recoveryOf && link(c.recoveryOf, 'Previous attempt'),
+    c.workflowRunId && el('a', { class: 'continuation-link', href: '#run/' + encodeURIComponent(c.workflowRunId) }, 'Open originating workflow'),
+    c.sourceSnapshot && c.sourceSnapshot.local !== c.baseCommit && el('p', {}, 'Prepared from GitHub main. Your local checkout was at ', shortCommit(c.sourceSnapshot.local), '.'),
+    actions, result);
+}
+
 function renderStages(c) {
   const stages = workflowFor(c.workflowId)?.stages || ['Intake', 'Prepare', 'Validate', 'Review'];
   const index = ['review_ready', 'accepted', 'rework'].includes(c.status) ? stages.length - 1 : Number.isInteger(c.stage) ? Math.min(stages.length - 1, Math.max(0, c.stage)) : c.status === 'queued' ? 0 : ['preparing', 'running'].includes(c.status) ? 1 : c.status === 'validating' ? 2 : 0;
+  if (c.workflowId === 'development' && selectedRepository(c)?.release?.enabled) {
+    const release = c.release;
+    const steps = ['Brief', 'Prepare', 'Validate', 'Review', 'Pull request', 'Checks', 'Merge'];
+    const step = c.status !== 'accepted' ? Math.min(index, 3) : !release?.pr ? 4 : release.state === 'merged' ? 7 :
+      ['ready', 'merging'].includes(release.state) ? 6 : 5;
+    return el('ol', { class: 'delivery-steps', 'aria-label': 'Work through release' }, steps.map((name, i) => {
+      const current = i === step;
+      return el('li', { class: i < step ? 'done' : current ? (needsAttention(c) ? 'attention' : 'active') : '',
+        'aria-current': current ? 'step' : undefined }, el('span', {}, i < step ? icon('check', 14) : i + 1), name);
+    }));
+  }
   return el('ol', { class: 'stage-track', 'aria-label': 'Preparation stages' }, stages.map((s, i) => el('li', { class: i < index ? 'complete' : i === index ? 'current' : '', 'aria-current': i === index ? 'step' : undefined }, el('span', { class: 'stage-number' }, i < index ? icon('check', 14) : i + 1), el('span', {}, s))));
 }
 function renderChecks(evidence) {
@@ -955,6 +1366,7 @@ function repositorySync(c) {
 }
 
 function renderRelease(c) {
+  if (c.continuedBy && !c.release) return null;
   if (c.workflowId !== 'development' || c.status !== 'accepted') return null;
   const domain = projectFor(c.domainId || c.projectId); const binding = domain?.resources?.find((item) => item.id === c.repositoryBindingId && item.kind === 'repository'); const project = binding ? { ...domain, ...binding, id: domain.id } : domain; const release = c.release;
   const panel = el('section', { class: 'panel release-panel', 'aria-label': 'GitHub release' });
@@ -966,13 +1378,14 @@ function renderRelease(c) {
       return panel;
     }
     const repository = project.githubRepository; const baseBranch = project.release.baseBranch || 'main';
-    const selected = state.releaseMode.get(c.id) ?? (c.article ? 'draft' : 'auto');
+    const selected = state.releaseMode.get(c.id) ?? 'draft';
     const mode = el('select', { id: 'release-mode', disabled: pending || unknown, onchange: event => state.releaseMode.set(c.id, event.target.value) },
       el('option', { value: 'draft', selected: selected === 'draft' }, 'Draft PR · manual merge'),
       el('option', { value: 'manual', selected: selected === 'manual' }, 'Ready for review · manual merge'),
       el('option', { value: 'auto', selected: selected === 'auto' }, 'Ready for review · merge when CI and GitHub requirements pass'));
     const start = button(pending ? 'Starting release…' : 'Commit and open PR', () => submitRelease(c, '', { actionDigest: c.evidence.digest, draft: mode.value === 'draft', autoMerge: mode.value === 'auto' }), 'primary', 'github');
     start.disabled = pending || unknown || !c.evidence?.digest || c.decision?.actionDigest !== c.evidence.digest;
+    start.dataset.currentSource = start.disabled ? 'disabled' : 'enabled';
     panel.append(el('div', { class: 'release-body' },
       el('p', {}, 'This action commits the reviewed patch, pushes a dedicated branch and opens a pull request in ', el('strong', {}, repository || 'the configured GitHub repository'), ' targeting ', el('code', {}, baseBranch), '. Your Domain’s local working files stay unchanged.'),
       project.release.requiredChecks?.length > 0 && el('p', {}, 'Required checks · ' + project.release.requiredChecks.join(', ')),
@@ -989,14 +1402,21 @@ function renderRelease(c) {
   const reason = release.reason || observation?.reason;
   if (release.state === 'merged') body.append(repositorySync(c));
   if (observation?.missingChecks?.length) body.append(el('p', {}, 'Waiting for · ' + observation.missingChecks.join(', ')));
-  if (reason) body.append(el('p', { class: ['blocked', 'reconciliation_required'].includes(release.state) ? 'release-notice' : '' }, reason));
-  if (release.state === 'reconciliation_required') body.append(el('p', { class: 'release-notice' }, 'A remote effect could not be confirmed. Inspect this record and GitHub before making further changes. Home Lab will not repeat the publish or merge action automatically.'));
+  if (reason && !c.canRetryPublication) body.append(el('p', { class: ['blocked', 'reconciliation_required'].includes(release.state) ? 'release-notice' : '' }, reason));
+  if (c.canRetryPublication && !c.continuedBy) {
+    const check = button('Check GitHub and retry', () => retryPublication(c), 'secondary compact', 'refresh');
+    check.disabled = pending || unknown || Boolean(state.connection);
+    body.append(el('div', { class: 'release-notice' },
+      el('p', {}, release.failureCode === 'release_push_failed' || release.failureCode === 'release_push_unconfirmed'
+        ? 'Git could not confirm the push. Check the branch, permissions and PR history before retrying the saved commit.' : reason), check));
+  }
+  if (release.state === 'reconciliation_required' && !c.canRetryPublication) body.append(el('p', { class: 'release-notice' }, 'A remote effect could not be confirmed. Inspect this record and GitHub before making further changes. Home Lab will not repeat the publish or merge action automatically.'));
   if (release.state === 'paused') body.append(el('p', {}, 'Automatic observation and future merges are paused. An action already in flight may finish; pausing does not close the PR or undo a merge.'));
   if (release.state === 'ready' && !release.autoMerge) body.append(el('p', {}, 'Automatic merge was not authorized for this release. Review the current result and merge on GitHub when ready.'));
   body.append(el('dl', { class: 'release-meta' },
-    el('dt', {}, 'Branch'), el('dd', {}, el('code', {}, release.branch)),
+    el('dt', {}, release.pr || release.pushedAt ? 'Branch' : 'Planned branch'), el('dd', {}, el('code', {}, release.branch)),
     release.commitSha && [el('dt', {}, 'Commit'), el('dd', {}, el('code', { title: release.commitSha }, release.commitSha))],
-    el('dt', {}, 'Automatic merge'), el('dd', {}, release.autoMerge ? 'Authorized when CI and GitHub requirements are satisfied' : 'Off — observe only'),
+    el('dt', {}, 'Automatic merge'), el('dd', {}, release.state === 'blocked' && !release.pr ? 'Inactive for this attempt' : release.autoMerge ? 'Authorized when CI and GitHub requirements are satisfied' : 'Off — observe only'),
     observation?.reviewDecision && [el('dt', {}, 'GitHub review'), el('dd', {}, observation.reviewDecision.replaceAll('_', ' ').toLowerCase())],
     release.lastObservedAt && [el('dt', {}, 'Last observed'), el('dd', {}, el('time', { datetime: release.lastObservedAt }, new Date(release.lastObservedAt).toLocaleString()))],
     release.nextPollAt && [el('dt', {}, 'Next observation'), el('dd', {}, el('time', { datetime: release.nextPollAt }, new Date(release.nextPollAt).toLocaleString()))],
@@ -1005,7 +1425,7 @@ function renderRelease(c) {
     const status = String(check.state || 'unknown').toLowerCase(); const passed = ['success', 'passed', 'pass'].includes(status); const failed = ['failure', 'failed', 'fail', 'error', 'cancelled', 'timed_out'].includes(status);
     return el('li', {}, el('span', { class: `check-icon ${passed ? 'pass' : failed ? 'fail' : ''}` }, icon(passed ? 'check' : failed ? 'close' : 'clock', 15)), safeUrl(check.url) ? el('a', { href: check.url, target: '_blank', rel: 'noopener noreferrer' }, check.name, icon('external', 12)) : el('span', {}, check.name), el('span', { class: 'release-check-state' }, status.replaceAll('_', ' ')));
   }))));
-  else body.append(el('p', { class: 'release-scope' }, observation ? 'No CI checks were reported in the latest observation. Home Lab does not treat an empty check list as success.' : 'GitHub checks will appear after the first observation.'));
+  else if (release.pr) body.append(el('p', { class: 'release-scope' }, observation ? 'No CI checks were reported in the latest observation. Home Lab does not treat an empty check list as success.' : 'GitHub checks will appear after the first observation.'));
   if (release.pr && (RELEASE_ACTIVE.has(release.state) || release.state === 'paused')) {
     const controls = el('div', { class: 'release-actions' });
     if (release.state === 'paused') {
@@ -1018,7 +1438,7 @@ function renderRelease(c) {
     }
     body.append(controls, el('p', { class: 'release-scope' }, 'The server follows this PR while running, even if this tab is closed. Pausing stops future observation and merge attempts after any action in flight finishes.'));
   }
-  if (release.state === 'blocked' && !release.pr) body.append(el('p', { class: 'release-notice' }, 'No pull request was confirmed for this release. Inspect the reported condition and any retained release checkout. This record cannot restart publication; resolve the condition, then prepare and approve new work.'));
+  if (!c.canRetryPublication && release.state === 'blocked' && !release.pr && !c.continuedBy && !c.recoveryOptions?.length) body.append(el('p', { class: 'release-notice' }, 'No pull request was confirmed for this release. Inspect the reported condition and any retained release checkout. This record cannot restart publication; resolve the condition, then prepare and approve new work.'));
   if (unknown) body.append(el('div', { class: 'release-notice', role: 'status' }, el('p', {}, 'The last command response could not be confirmed. Refresh to inspect the latest release state.'), button('Refresh work record', () => showCase(c.id), 'secondary', 'refresh')));
   if (state.releaseErrors.has(c.id)) body.append(el('p', { class: 'release-error', role: 'alert' }, state.releaseErrors.get(c.id)));
   body.append(el('details', { class: 'release-receipt' }, el('summary', {}, 'Approved patch fingerprint'), el('code', {}, release.actionDigest)));
@@ -1026,17 +1446,34 @@ function renderRelease(c) {
 }
 function reviewBox(c) {
   const box = el('section', { class: `panel decision-panel ${c.status === 'review_ready' ? 'decision-ready' : ''}` });
+  if (c.continuedBy) return el('div', { class: 'panel decision-panel' }, el('h2', {}, 'Previous attempt'), el('p', {}, 'This record is read-only. Follow the new attempt for review and release.'), el('a', { class: 'continuation-link', href: '#case/' + c.continuedBy }, 'View current work'));
+  if (c.question) return el('div', { class: 'panel decision-panel' }, el('h2', {}, 'Waiting for input'),
+    el('p', {}, 'The worker paused before preparing a patch. Your answer does not approve any files or authorize a release.'));
   if (c.status === 'review_ready') {
     const note = el('textarea', { id: 'review-note', rows: 4, maxlength: '2000', placeholder: 'What should stay? What needs another pass?', oninput: (event) => state.reviewNotes.set(c.id, event.target.value) });
     note.value = state.reviewNotes.get(c.id) || '';
+    const plan = currentPlan(c);
+    const advice = el('div', { role: 'status' });
+    function suggest() {
+      const reason = plan && planImpact(c, note.value);
+      advice.replaceChildren(...(reason ? [el('p', {}, reason, ' Rerun research and design to update the plan.'),
+        button('Review new direction', () => continuationDialog(c, plan, true), 'secondary compact')] : []));
+    }
+    note.addEventListener('input', suggest);
+    suggest();
     const accept = button('Accept prepared result', () => submitReview(c, 'accept'), 'primary', 'check');
     const rework = button('Request rework', () => submitReview(c, 'rework'), 'secondary', 'refresh');
     accept.disabled = rework.disabled = state.pending.has(c.id) || !c.evidence?.digest;
     const failedCheck = c.evidence?.checks?.some((check) => check.independent && ['fail', 'failed', 'error'].includes(check.status));
     if (failedCheck) { accept.disabled = true; accept.title = 'An independent check failed. Request rework before acceptance.'; }
-    box.append(el('div', { class: 'eyebrow' }, 'YOUR NEXT DECISION'), el('h2', {}, 'Ready for a closer look.'), el('p', {}, 'Review the complete patch and checks before accepting this prepared result.'), el('div', { class: 'review-impact' }, icon('shield', 19), el('p', {}, 'Acceptance records this revision as reviewed. Applying a Development patch to the repository is a separate local action.')), el('label', { for: 'review-note' }, 'Review note ', el('span', { class: 'optional' }, '(optional)')), note, el('div', { class: 'decision-buttons' }, accept, rework), el('p', { class: 'revision-label' }, `BOUND TO REVISION ${c.revision}`), c.evidence?.digest && el('code', { class: 'digest', title: c.evidence.digest }, c.evidence.digest));
+    accept.dataset.currentSource = accept.disabled ? 'disabled' : 'enabled';
+    box.append(el('div', { class: 'eyebrow' }, 'YOUR NEXT DECISION'), el('h2', {}, 'Ready for a closer look.'), el('p', {}, 'Review the complete patch and checks before accepting this prepared result.'), el('div', { class: 'review-impact' }, icon('shield', 19), el('p', {}, 'Acceptance records this revision as reviewed. Applying a Development patch to the repository is a separate local action.')), el('label', { for: 'review-note' }, 'Review note ', el('span', { class: 'optional' }, '(optional)')), note, advice, el('div', { class: 'decision-buttons' }, accept, rework), el('p', { class: 'revision-label' }, `BOUND TO REVISION ${c.revision}`), c.evidence?.digest && el('code', { class: 'digest', title: c.evidence.digest }, c.evidence.digest));
+  } else if (c.scopeReview?.action === 'revise' && currentPlan(c)) {
+    box.append(el('h2', {}, 'Plan revision needed'), el('p', {}, c.scopeReview.reason),
+      el('p', {}, 'The read-only check stopped before any files were edited. Revise the plan or narrow your instructions.'),
+      button('Review new direction', () => continuationDialog(c, currentPlan(c), true), 'primary'));
   } else if (c.status === 'accepted' || c.status === 'rework') {
-    box.append(el('span', { class: 'decision-success-icon' }, icon(c.status === 'accepted' ? 'check' : 'refresh', 24)), el('h2', {}, c.status === 'accepted' ? 'Prepared result accepted.' : 'Another pass requested.'), el('p', {}, c.status === 'accepted' ? 'The review milestone is complete. Acceptance itself records a decision without changing the source repository.' : 'Your feedback has been recorded. Rework is not automatically executed in this local reference application.'));
+    box.append(el('span', { class: 'decision-success-icon' }, icon(c.status === 'accepted' ? 'check' : 'refresh', 24)), el('h2', {}, c.status === 'accepted' ? 'Prepared result accepted.' : 'Another pass requested.'), el('p', {}, c.status === 'accepted' ? 'The review milestone is complete. Acceptance itself records a decision without changing the source repository.' : c.workflowRunId ? 'Request a revision in the originating workflow.' : 'Your feedback is saved. Use Continue work to prepare the next attempt when ready.'));
     if (c.decision?.note) box.append(el('blockquote', {}, c.decision.note));
     const application = renderApplication(c);
     if (application) box.append(application);
@@ -1049,18 +1486,50 @@ function reviewBox(c) {
   }
   return box;
 }
+function queuePanel(c) {
+  if (!c?.queue || c.status !== 'queued') return null;
+  const { blocked, message, canCheck, revision } = c.queue;
+  const result = el('div', { role: 'status' });
+  const check = button('Check worker', async () => {
+    if (check.disabled) return;
+    check.disabled = true;
+    result.textContent = 'Inspecting the Guide sandbox and local Docker inventory…';
+    try {
+      await workspaceAction('/api/capacity/check-guide', { caseId: c.id, revision, slotId: c.queue?.slotId }, 'Guide sandbox confirmed absent. The queue can continue.');
+    } catch (error) {
+      result.textContent = error.message;
+      check.disabled = false;
+    }
+  }, 'secondary compact', 'refresh');
+  return el('section', { class: 'panel attempt-panel' + (blocked ? ' attention' : ''), 'aria-label': 'Worker queue' },
+    el('div', { class: 'attempt-title' }, el('h3', {}, blocked ? 'Queue blocked' : 'Waiting for a worker'),
+      el('span', {}, 'Queued since ', el('time', { datetime: c.createdAt }, new Date(c.createdAt).toLocaleString()))),
+    el('p', {}, message),
+    canCheck && el('p', {}, 'WorkChoir checks again automatically. You can check now without starting another attempt.'),
+    canCheck && check, result);
+}
+
 function renderCase(c) {
+  const delivery = deliveryView(c, { el, button, icon, workPanel, state, setupShell, getSource, sourceSummary, workspaceAction, navigate, errorPanel,
+    workStatus, renderContext, cancelCase, continuationDialog, queuePanel, releaseEnabled: selectedRepository(c)?.release?.enabled });
+  const thread = el('a', { class:'text-link thread-link', href:'#thread/' + encodeURIComponent(c.id) }, 'Work thread · history & lessons');
+  if (c.deliveryMode === 'phased') { delivery.querySelector('.back-link').after(thread); return delivery; }
   const p = projectFor(c.projectId); const evidence = c.evidence || {}; const issue = c.issue || c.sourceIssue;
   return el('div', { class: 'page detail-page' }, el('a', { class: 'back-link', href: '#work' }, '← All work'), heading(`${p?.name || c.projectId} / ${workflowFor(c.workflowId)?.name || c.workflowId}`, c.title, null, workStatus(c)),
-    el('div', { class: 'case-meta' }, executorBadge({ executor: c.executor }), el('span', {}, `Revision ${c.revision}`), el('span', {}, `Updated ${relativeTime(c.updatedAt)}`)), renderStages(c),
+    el('div', { class: 'case-meta' }, thread, executorBadge({ executor: c.executor }), el('span', {}, `Revision ${c.revision}`), el('span', {}, `Updated ${relativeTime(c.updatedAt)}`)), renderStages(c),
+    queuePanel(c),
+    c.question && !c.continuedBy && questionPanel(c),
+    c.canRetryPublication && !c.continuedBy && publicationRecovery(c),
+    workPanel({ state, el, icon, button }, 'case', c.id, 'compact'),
+    ((!c.canRetryPublication && !c.question) || c.continuedBy) && nextStep(c), delivery,
     el('div', { class: 'detail-columns' }, el('div', { class: 'detail-content' },
       el('section', { class: 'panel objective-panel' }, el('div', { class: 'eyebrow' }, 'THE INTENTION'), el('p', { class: 'objective-text' }, c.objective),
         issue && el('details', { class: 'source-snapshot' }, el('summary', {}, icon('github', 16), `Source snapshot · #${issue.number} ${issue.title || ''}`), el('p', {}, issue.body || 'No description supplied.'), el('span', { class: 'muted' }, issue.source === 'synthetic' ? 'Synthetic demonstration issue' : 'Captured GitHub issue'), safeUrl(issue.url) && el('a', { href: issue.url, target: '_blank', rel: 'noopener noreferrer', class: 'text-link' }, 'Open source issue', icon('external', 14))),
-        (evidence.summary || c.summary) && el('div', { class: 'result-summary' }, el('div', { class: 'eyebrow' }, 'PREPARATION SUMMARY'), el('p', {}, evidence.summary || c.summary))),
+        (!c.question || c.continuedBy) && (evidence.summary || c.summary) && el('div', { class: 'result-summary' }, el('div', { class: 'eyebrow' }, 'PREPARATION SUMMARY'), el('p', {}, evidence.summary || c.summary))),
       workHistory('case', c.id), articleProgress(c), renderContext(c),
       c.executor === 'demo' && el('div', { class: 'inline-note' }, icon('spark', 18), el('p', {}, 'This is deterministic demonstration output, prepared from a sample fixture. It was not generated by a live model.')),
-      c.error && errorPanel({ message: typeof c.error === 'string' ? c.error : c.error.message || JSON.stringify(c.error) }),
-      renderRelease(c), renderChecks(evidence), renderDiff(c),
+      c.error && !(c.canRecheck && currentPlan(c)) && errorPanel({ message: typeof c.error === 'string' ? c.error : c.error.message || JSON.stringify(c.error) }),
+      renderRelease(c), !c.question && renderChecks(evidence), !c.question && renderDiff(c),
       el('section', { class: 'panel activity-panel' }, sectionTitle('Work record', 'A concise history of preparation and decisions.'), c.events?.length ? el('ol', { class: 'activity-list' }, c.events.map((event) => el('li', {}, el('span', { class: 'activity-dot' }), el('div', {}, el('p', {}, event.message), el('time', { datetime: event.at }, new Date(event.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })))))) : el('p', { class: 'panel-empty' }, 'No events recorded yet.')),
     ), el('aside', { class: 'detail-aside' }, reviewBox(c),
       el('div', { class: 'evidence-receipt' }, el('h3', {}, 'A bounded preparation'), el('p', {}, 'The executor prepares work in a copy of committed source. Local application and GitHub release are separate actions using the exact accepted patch.'), evidence.checkoutPath && el('details', {}, el('summary', {}, 'Prepared checkout'), el('code', {}, evidence.checkoutPath))),
@@ -1076,32 +1545,43 @@ async function showCase(id, quiet = false) {
     if (request !== state.detailRequest || route().view !== 'case' || route().id !== id) return;
     if (!state.pending.has(id)) state.applyUnknown.delete(id);
     if (!state.pending.has(id)) state.releaseUnknown.delete(id);
-    if (!quiet || JSON.stringify(state.detail) !== JSON.stringify(c)) { state.detail = c; $('#main').replaceChildren(renderCase(c)); }
+    if (!quiet || c.deliveryMode === 'phased' || JSON.stringify(state.detail) !== JSON.stringify(c)) { state.detail = c; $('#main').replaceChildren(renderCase(c)); }
   } catch (error) { if (request === state.detailRequest) { if (quiet) toast(error.message, true); else $('#main').replaceChildren(el('div', { class: 'page' }, errorPanel(error, () => showCase(id)))); } }
 }
 function render() {
   renderChrome(); const current = route();
   if (current.view === 'case') { showCase(current.id); return; }
   state.detailRequest++; state.detail = null;
-  if (['backlog', 'lifecycles', 'guide'].includes(current.view) && projectFor(current.id)) {
+  if (!state.workers && ['workers', 'thread', 'goals'].includes(current.view)) {
+    $('#main').replaceChildren(el('p', { class: 'panel hub-card', role: 'status' },
+      'Restart the WorkChoir server after active work finishes to enable Workers, work threads and Goals. Then reload this tab.'));
+    return;
+  }
+  if (current.view === 'workers' || current.view === 'thread') {
+    const ui = { el, api, state, toast, heading, tag, button, projectFor, relativeTime, navigate, setupField, simpleSetup, errorPanel };
+    $('#main').replaceChildren(current.view === 'workers' ? persistentUI.workersPage(ui) : persistentUI.threadPage(ui, current.id));
+    return;
+  }
+  if (current.view === 'graph') {
+    $('#main').replaceChildren(graphPage({ state, el, icon, button }, current.kind, current.id));
+    return;
+  }
+  if (['backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && projectFor(current.id)) {
     const page = workspacePage({ el, button, state, api, heading, navigate, setupShell, setupField, empty, labelFor, dataNotice,
       fileBase64, toast, errorPanel, reloadWorkspace, openWritingBrief, inspectAgent }, projectFor(current.id), current.view);
     $('#main').replaceChildren(page);
     return;
   }
-  const views = { portfolio: renderPortfolio, domain: () => renderProject(current.id), agents: renderAgents, workflows: renderDomainWorkflows, runtimes: renderRuntimes, run: () => renderWorkflowRun(current.id), work: renderWork, reviews: renderReviews, capabilities: renderCapabilities };
+  const views = { portfolio: renderPortfolio, domain: () => renderProject(current.id), agents: renderAgents, workflows: renderDomainWorkflows, runtimes: renderRuntimes, run: () => renderWorkflowRun(current.id), work: renderWork, graphs: () => renderWork(true), reviews: renderReviews, capabilities: renderCapabilities };
   $('#main').replaceChildren((views[current.view] || renderPortfolio)());
 }
 async function refresh() {
   const runningAgents = state.agents.some((agent) => ['provisioning', 'verifying'].includes(agent.state || agent.status));
   const active = activeCases().length || workflowActiveRuns().length || runningAgents || state.cases.some((item) => item.application?.state === 'applying') || state.detail?.application?.state === 'applying';
-  if (!state.loaded || state.polling || document.hidden || (!active && Date.now() - (state.lastRefresh || 0) < 15000)) return;
+  if (!state.loaded || state.connection === 'expired' || state.polling || document.hidden || (!active && Date.now() - (state.lastRefresh || 0) < 15000)) return;
   state.polling = true; state.lastRefresh = Date.now();
   try {
-    const snapshot = () => JSON.stringify([state.cases, state.agents, state.workflowRuns, state.domainWorkflows, state.recommendations, state.workflowEngine, state.executionCapacity, state.projects, state.squads, state.roleTemplates, state.schedules, state.publications]);
-    const before = snapshot();
-    await reloadWorkspace();
-    const changed = before !== snapshot();
+    const changed = await reloadWorkspace();
     const hub = $('.work-hub');
     if (hub && !document.querySelector('dialog[open]')) await hub.checkChanges(changed);
     if (changed) {
@@ -1110,7 +1590,7 @@ async function refresh() {
       if (route().view === 'case') await showCase(route().id, true);
       else if (!$('#new-work-dialog').open && !$('#setup-dialog').open && !state.pending.size) render();
     }
-  } catch (error) { toast(`Progress refresh failed: ${error.message}`, true); }
+  } catch (error) { if (!state.connection) toast(`Progress refresh failed: ${error.message}`, true); }
   finally { state.polling = false; }
 }
 async function submitReview(c, choice) {
@@ -1118,7 +1598,7 @@ async function submitReview(c, choice) {
   state.pending.add(c.id); const note = state.reviewNotes.get(c.id) || ''; $('#main').replaceChildren(renderCase(c));
   try {
     await api(`/api/cases/${encodeURIComponent(c.id)}/review`, { method: 'POST', body: JSON.stringify({ choice, expectedRevision: c.revision, actionDigest: c.evidence.digest, note }) });
-    const result = await api('/api/cases'); state.cases = result.cases; state.reviewNotes.delete(c.id);
+    await reloadWorkspace(); state.reviewNotes.delete(c.id);
     toast(choice === 'accept' ? 'Prepared result accepted. No merge or publication performed.' : 'Rework requested. Your feedback is recorded.');
   } catch (error) { toast(error.status === 409 ? `The review has changed. Inspect the latest evidence before deciding. ${error.message}` : error.message, true); }
   finally { state.pending.delete(c.id); state.detail = null; renderChrome(); if (route().view === 'case' && route().id === c.id) await showCase(c.id, true); }
@@ -1148,7 +1628,7 @@ async function submitRelease(c, action = '', payload = {}) {
     const result = await api(`/api/cases/${encodeURIComponent(c.id)}/release${action ? `/${action}` : ''}`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision, ...payload }) });
     latest = result.case;
     state.cases = state.cases.map((record) => record.id === c.id ? result.case : record);
-    toast(action === 'sync' ? 'Local synchronization · ' + labelFor(latest.reconciliation?.state) : action === 'pause' ? 'Observation paused after any action in flight.' : action === 'resume' ? 'PR observation resumed.' : action === 'observe' ? 'PR progress refreshed.' : 'Release started. Follow its progress in this work record.');
+    toast(action === 'retry' ? 'Publication retry confirmed. Follow the GitHub release below.' : action === 'sync' ? 'Local synchronization · ' + labelFor(latest.reconciliation?.state) : action === 'pause' ? 'Observation paused after any action in flight.' : action === 'resume' ? 'PR observation resumed.' : action === 'observe' ? 'PR progress refreshed.' : 'Release started. Follow its progress in this work record.');
   } catch (error) {
     if (!error.status || error.status >= 500) state.releaseUnknown.add(c.id);
     state.releaseErrors.set(c.id, error.status === 409 ? `The work or release state changed. Inspect the latest record. ${error.message}` : error.message);
@@ -1160,7 +1640,7 @@ async function submitRelease(c, action = '', payload = {}) {
 }
 async function cancelCase(c) {
   if (state.pending.has(c.id)) return; state.pending.add(c.id); $('#main').replaceChildren(renderCase(c));
-  try { await api(`/api/cases/${encodeURIComponent(c.id)}/cancel`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision }) }); const result = await api('/api/cases'); state.cases = result.cases; toast('Preparation canceled. The work record is preserved.'); }
+  try { await api(`/api/cases/${encodeURIComponent(c.id)}/cancel`, { method: 'POST', body: JSON.stringify({ expectedRevision: c.revision }) }); await reloadWorkspace(); toast('Preparation canceled. The work record is preserved.'); }
   catch (error) { toast(error.message, true); }
   finally { state.pending.delete(c.id); state.detail = null; renderChrome(); if (route().view === 'case' && route().id === c.id) await showCase(c.id, true); }
 }
@@ -1258,9 +1738,28 @@ async function openNewWork(projectId, demo = false, workflowId = 'development') 
     attachmentSummary, attachmentList, attachmentNotice, attachmentError,
   );
   renderAttachments();
+  const sourceBox = el('div', { class: 'source-box', 'aria-live': 'polite' });
+  const expected = el('select', { id: 'expected-outcome' },
+    el('option', { value: 'implementation' }, 'Working implementation'),
+    el('option', { value: 'documentation' }, 'Documentation or audit'),
+    el('option', { value: 'change' }, 'Content or other change'));
+  const criteria = el('textarea', { id: 'acceptance-criteria', rows: 2, maxlength: 2000, placeholder: 'What should work? Which checks or evidence would prove it?' });
+  const deliveryMode = el('select', { id: 'delivery-mode' },
+    el('option', { value: 'phased' }, 'Research → design review → sequential PRs'),
+    el('option', { value: 'single' }, 'One reviewed patch'));
+  const deliveryHint = el('p', { class: 'field-hint' });
+  let info;
   const updateSubmit = () => {
     const p = projectFor(projectSelect.value);
-    submit.disabled = busy || !p || p.enabled === false || !hasPreparationRepository(p) || (repositoryBindings(p).length > 0 && !repositorySelect.value) || !workflowFor(workflowSelect.value)?.runnable || (p.executor !== 'demo' && (!state.capabilities.codexAvailable || workflowSelect.value !== 'development'));
+    const development = workflowSelect.value === 'development';
+    for (const control of [expected, criteria]) if (control.parentElement) control.parentElement.hidden = !development;
+    sourceBox.hidden = !development;
+    const canDeliver = development && expected.value === 'implementation' && info?.origin === 'github' && p?.executor === 'codex';
+    deliveryMode.parentElement.hidden = !canDeliver;
+    const phased = canDeliver && deliveryMode.value === 'phased';
+    deliveryHint.textContent = phased ? 'Two read-only sessions use your brief and attachments. Approve the design once. Each change gets a fresh worker, patch review and separate PR approval after the previous merge.' : 'Prepare a single patch directly for review.';
+    if (!busy) submit.replaceChildren(phased ? 'Start research and design' : 'Prepare work', icon('arrow', 17));
+    submit.disabled = busy || (workflowSelect.value === 'development' && (!info || missingModules(info).length > 0)) || !p || p.enabled === false || !hasPreparationRepository(p) || (repositoryBindings(p).length > 0 && !repositorySelect.value) || !workflowFor(workflowSelect.value)?.runnable || (p.executor !== 'demo' && (!state.capabilities.codexAvailable || workflowSelect.value !== 'development'));
   };
   const updateDomain = () => {
     const p = projectFor(projectSelect.value); const bindings = repositoryBindings(p);
@@ -1278,6 +1777,20 @@ async function openNewWork(projectId, demo = false, workflowId = 'development') 
   async function loadIssues() {
     const request = ++issueRequest; const p = projectFor(projectSelect.value);
     const bound = Boolean(p && hasPreparationRepository(p) && (repositorySelect.value || !repositoryBindings(p).length));
+    info = null;
+    sourceBox.replaceChildren();
+    if (bound) {
+      sourceBox.textContent = 'Checking source and pinned dependencies…';
+      const checkButton = button('Check again', loadIssues, 'secondary compact');
+      getSource({ domainId: projectSelect.value, repositoryBindingId: repositorySelect.value || undefined }).then(result => {
+        if (request !== issueRequest) return;
+        info = result;
+        sourceBox.replaceChildren(sourceSummary(info), checkButton);
+        updateSubmit();
+      }).catch(error => {
+        if (request === issueRequest) sourceBox.replaceChildren(errorPanel(error, loadIssues));
+      });
+    }
     const ready = bound && p?.enabled !== false && (p?.executor === 'demo' || state.capabilities.codexAvailable);
     updateSubmit();
     executor.replaceChildren(executorBadge(p, true), el('p', {}, !bound ? 'Choose a configured repository for Development preparation. Repository-free work uses Domain Agent workflows.' : p?.executor === 'demo' ? 'Fixed sample output and real validation. Attached files are kept, but the demo does not interpret their contents.' : ready ? 'Codex prepares Development work using the selected repository and your attached context. Use Domain Agent workflows for other roles.' : 'The Codex CLI is not available. Complete local executor setup before preparing work.'));
@@ -1290,10 +1803,17 @@ async function openNewWork(projectId, demo = false, workflowId = 'development') 
   projectSelect.addEventListener('change', updateDomain);
   repositorySelect.addEventListener('change', loadIssues);
   workflowSelect.addEventListener('change', updateSubmit);
+  deliveryMode.addEventListener('change', updateSubmit);
+  expected.addEventListener('change', updateSubmit);
   const field = (label, id, control, hint) => el('div', { class: 'form-field' }, el('label', { for: id }, label), control, hint);
   const form = el('form', { class: 'new-work-form', onsubmit: async (event) => {
     event.preventDefault(); if (busy) return;
     const payload = { domainId: projectSelect.value, ...(repositorySelect.value ? { repositoryBindingId: repositorySelect.value } : {}), workflowId: workflowSelect.value, title: title.value.trim(), objective: objective.value.trim() };
+    if (payload.workflowId === 'development') {
+      if (!info || missingModules(info).length) return;
+      if (!deliveryMode.parentElement.hidden) payload.deliveryMode = deliveryMode.value;
+      Object.assign(payload, { expectedBase: info.base, expectedOutcome: expected.value, criteria: criteria.value.trim() });
+    }
     if (!payload.title || !payload.objective) { formError.hidden = false; formError.textContent = 'Add a title and an objective to prepare work.'; return; }
     const issue = issues.find((i) => String(i.number) === issueSelect.value); if (issue) payload.issue = issue;
     busy = true; form.setAttribute('aria-busy', 'true'); formError.hidden = true; [...form.elements].forEach((node) => { node.disabled = true; }); close.disabled = true; submit.replaceChildren(el('span', { class: 'spinner small' }), 'Preparing context…');
@@ -1315,7 +1835,7 @@ async function openNewWork(projectId, demo = false, workflowId = 'development') 
         if (percent === null) uploadProgress.removeAttribute('value'); else uploadProgress.value = percent;
         uploadLabel.textContent = percent === 100 ? 'Upload complete. Saving the work record…' : percent === null ? 'Uploading the work request…' : `Uploading the work request… ${percent}%`;
       });
-      const cases = await api('/api/cases'); state.cases = cases.cases; dialog.close(); toast(result.duplicate ? 'Opened the existing work item.' : 'Work created. Preparation is underway.'); navigate('case', result.case.id); if (route().view === 'case' && route().id === result.case.id) render();
+      await reloadWorkspace(); dialog.close(); toast(result.duplicate ? 'Opened the existing work item.' : 'Work created. Preparation is underway.'); navigate('case', result.case.id); if (route().view === 'case' && route().id === result.case.id) render();
     } catch (error) { formError.hidden = false; formError.textContent = error.message; }
     finally { busy = false; form.setAttribute('aria-busy', 'false'); [...form.elements].forEach((node) => { node.disabled = false; }); close.disabled = false; uploadStatus.hidden = true; submit.replaceChildren('Prepare work', icon('arrow', 17)); updateSubmit(); }
   } },
@@ -1323,8 +1843,9 @@ async function openNewWork(projectId, demo = false, workflowId = 'development') 
   el('p', { class: 'dialog-description' }, 'Set a clear objective. An agent prepares the result; you decide whether it is ready.'),
   el('div', { class: 'form-row' }, field('Domain', 'new-project', projectSelect), field('Kind of work', 'new-workflow', workflowSelect)),
   field('Repository', 'new-repository', repositorySelect, el('p', { class: 'field-hint' }, 'Preparation uses only this explicitly selected repository binding.')),
-  field('Start from an issue (optional)', 'new-issue', issueSelect, issueHint),
-  field('Work title', 'new-title', title), field('The objective', 'new-objective', objective), contextPicker, executor, uploadStatus, formError,
+  sourceBox, field('Start from an issue (optional)', 'new-issue', issueSelect, issueHint),
+  field('Work title', 'new-title', title), field('The objective', 'new-objective', objective),
+  field('Expected result', expected.id, expected), field('Delivery approach', deliveryMode.id, deliveryMode, deliveryHint), field('Acceptance criteria', criteria.id, criteria), contextPicker, executor, uploadStatus, formError,
   el('div', { class: 'dialog-footer' }, el('span', {}, icon('shield', 15), 'Prepared in isolation. Reviewed by you.'), el('div', {}, cancel, submit)),
   );
   dialog.replaceChildren(form); if (!dialog.open) dialog.showModal(); updateDomain();

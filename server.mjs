@@ -1,12 +1,18 @@
+import { Delivery, phased, canPlan, pendingQuestion, revisionTarget } from './lib/delivery.mjs';
+import { DevelopmentSources, outcome, recoverCase, recoveryOptions } from './lib/development.mjs';
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, mkdir, open, unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { extname, join, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
+import { PersistentWork } from './lib/persistence.mjs';
+import { workspaceIndex, workThread, summary } from './lib/work-threads.mjs';
 import { Store, AppError, digest } from './lib/store.mjs';
-import { Executor, createDemoRepository, available, runProcess, processEnv, inspectEvidence } from './lib/executor.mjs';
-import { ReleaseManager } from './lib/release.mjs';
+import { Executor, canRecheck, createDemoRepository, available, runProcess, processEnv, inspectEvidence } from './lib/executor.mjs';
+import { GitReleaseAdapter } from './lib/git-release.mjs';
+import { GitHubReleaseAdapter } from './lib/github-release.mjs';
+import { ReleaseManager, canRetryPublication } from './lib/release.mjs';
 import { inspectReconciliation, synchronizeRepository } from './lib/reconciliation.mjs';
 import { readTrace } from './lib/trace.mjs';
 import { workflows, demoIssues } from './lib/catalog.mjs';
@@ -52,13 +58,19 @@ function uiFiles(assets = new Map()) {
   return routes;
 }
 
-function safeCase(record, store) {
+function safeCase(record, store, capacity, compact = false) {
   const { sourceRepository, reviewGitPath, contextPath, ...publicRecord } = record;
+  const question = pendingQuestion(record);
+  if (question) Object.assign(publicRecord, { status: 'waiting_answer', question, error: null, failureCode: null, stage: 1 });
   if (publicRecord.release) {
     const { directory, ...release } = publicRecord.release;
     publicRecord.release = release;
+    if (canRetryPublication(record)) publicRecord.canRetryPublication = true;
   }
-  return { ...publicRecord, events: store.events(record.id) };
+  if (record.status === 'queued') publicRecord.queue = capacity.queueInfo(record);
+  const subsequent = store.successor(record.id);
+  if (compact) return summary({ ...publicRecord, continuedBy: subsequent?.id, canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), revisionTarget: revisionTarget(record, store) });
+  return { ...publicRecord, ...(subsequent ? { continuedBy: subsequent.id } : { canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), canPlan: canPlan(record), revisionTarget: revisionTarget(record, store) }), events: store.events(record.id) };
 }
 function json(response, status, value) { response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(JSON.stringify(value)); }
 async function body(request, maximum = 40_000) {
@@ -126,10 +138,16 @@ export async function createWorkChoir(options = {}) {
       if (record?.bindingDigest && binding.bindingDigest !== record.bindingDigest) throw new AppError(409, 'binding_changed', 'The repository binding changed. Prepare new work with its current configuration.');
       return binding;
     };
-    store = new Store(join(dataDir, 'homelab.sqlite')); store.recover();
+    store = new Store(join(dataDir, 'homelab.sqlite')); const reservations = platformStore.list('workflowSlots').filter(slot => slot.attemptId);
+    const resume = [];
+    store.recover(record => {
+      if (reservations.some(slot => slot.runId === record.id) || record.checkoutPath || record.workflowRunId || store.successor(record.id)) return false;
+      resume.unshift(record.id);
+      return true;
+    });
     const capabilities = { codexAvailable: await available('codex'), githubAvailable: await available('gh') };
     const limitations = [
-      'This local WorkChoir runtime persists records, uses a single executor and requires manual reconciliation after interruption.',
+      'This local WorkChoir runtime persists records, defaults to one model worker and requires manual reconciliation after interruption.',
       'Preparation is isolated. Accepted Development work has separate local application and GitHub release commands. Release can commit, open a PR and conditionally merge the exact approved commit without bypassing GitHub requirements.',
       'PR observation runs while this local server is running, for 24 hours per authorization or resume. Missing CI, unreadable rules and unsupported policies prevent automatic merge. Existing branch workflows may deploy after merge.',
       'Live execution needs an authenticated supported Codex CLI. Command networking, app connectors, browser/computer tools, plugins and hooks are disabled for the worker. Model requests still use the CLI account.',
@@ -139,12 +157,17 @@ export async function createWorkChoir(options = {}) {
     const sessionToken = randomBytes(32).toString('hex');
     const issueCache = new Map();
     const rateLimit = new Map();
-    const capacity = new ExecutionCapacity(platformStore);
-    domainAPI = new DomainAPI({ store: platformStore, domains, dataDir, runtimeConfig: options.runtimeConfig, runtime: options.agentRuntime });
+    const capacity = new ExecutionCapacity(platformStore, { bindingFor: projectFor });
+    const repositoryServices = new DevelopmentSources({
+      git: options.releaseAdapters?.git ?? new GitReleaseAdapter(), github: options.releaseAdapters?.github ?? new GitHubReleaseAdapter(),
+    });
+    domainAPI = new DomainAPI({ store: platformStore, capacity, domains, dataDir, runtimeConfig: options.runtimeConfig, runtime: options.agentRuntime });
     const tickets = new TicketService({ store: platformStore, domains, adapter: options.ticketAdapter });
     const services = { store: platformStore, domains, cases: store, workflows: domainAPI.workflows,
       fetchTicket: (domainId, ticket) => tickets.read(domainId, ticket), dataDir };
     const planning = new Planning(services);
+    const persistent = new PersistentWork({ ...services, planning });
+    domainAPI.workflows.persistent = persistent;
     const guide = new Guide({ ...services, planning, capture: options.guideCapture ?? captureSources });
     planning.guide = guide;
     const model = options.documentationModel ?? documentationModel({ ...services, capacity, runtime: domainAPI.runtime });
@@ -168,7 +191,8 @@ export async function createWorkChoir(options = {}) {
       if (closing || writing) return;
       writing = (async () => {
         for (const domain of managedDomains()) {
-          if (closing || platformStore.get('workflowSlots', 'global').attemptId) break;
+          if (closing) break;
+          if (executor?.queue.some(id => store.get(id).projectId === domain.id) || capacity.conflict({ domainId: domain.id })) continue;
           if (domain.documentation.model === 'codex' && !options.documentationModel &&
             !platformStore.list('agents').some(a => a.domainId === domain.id && a.guideOnly && a.state === 'active')) continue;
           try { await documentation.maintain(domain.id); }
@@ -184,7 +208,7 @@ export async function createWorkChoir(options = {}) {
       };
       try {
         const createTemporalRuntime = options.temporal?.createRuntime ?? (await import('./lib/temporal/worker.mjs')).createTemporalRuntime;
-        temporal = await createTemporalRuntime({ service: domainAPI.workflows, runtime: domainAPI.runtime, dataDir, sourceCapture: captureSources, codePrepare: createCodePreparer({ store, domains, dataDir, runtime: domainAPI.runtime }), address: temporalAddress, namespace: options.temporal?.namespace ?? 'workchoir' });
+        temporal = await createTemporalRuntime({ service: domainAPI.workflows, runtime: domainAPI.runtime, dataDir, sourceCapture: captureSources, codePrepare: createCodePreparer({ store, domains, dataDir, sources: repositoryServices, runtime: domainAPI.runtime }), address: temporalAddress, namespace: options.temporal?.namespace ?? 'workchoir' });
         let workerStopped = false, flushing = false;
         const markWorkerStopped = error => {
           if (closing) return;
@@ -197,6 +221,10 @@ export async function createWorkChoir(options = {}) {
           flushing = true;
           try {
             await temporal.engine.flush();
+            if (!workerStopped) {
+              try { persistent.observe(); }
+              catch { console.error('Goal evidence inspection deferred. Timed checks remain scheduled.'); }
+            }
             if (workerStopped || closing) return;
             delete workflowEngine.code;
             delete workflowEngine.correlationId;
@@ -214,13 +242,26 @@ export async function createWorkChoir(options = {}) {
     executor = new Executor({ store, dataDir, projectFor, capacity });
     editorial = new EditorialService({ journal: platformStore, cases: store, workflows: domainAPI.workflows,
       domains, executor, planning, readArticle: options.readArticle });
-    releases = new ReleaseManager({ store, dataDir, projectFor, git: options.releaseAdapters?.git, github: options.releaseAdapters?.github,
+    releases = new ReleaseManager({ store, dataDir, projectFor, git: repositoryServices.adapter, github: repositoryServices.github,
       verifyEvidence: async record => {
         await executor.verifyAttachments(record);
         const evidence = await inspectEvidence(record.checkoutPath, record.baseCommit, [], '', record.reviewGitPath, undefined, record.contextBundle?.digest);
         if (evidence.digest !== record.evidence.digest || evidence.checks.some(check => check.independent && check.status === 'fail')) throw new AppError(409, 'evidence_changed', 'The approved files changed. Prepare and review a new result before release.');
       } });
+    executor.sources = repositoryServices;
+    const delivery = new Delivery(executor, capabilities.codexAvailable);
     await releases.recover();
+    const bootstrap = compact => ({ ...domainAPI.snapshot(), workflowEngine, projects: domains.list().map(safeDomain),
+      domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples,
+      cases: store.list().map(item => safeCase(item, store, capacity, compact)), mode: demo ? 'demo' : 'private',
+      capabilities, limitations, contextLimits, workers: capacity.snapshot() });
+    const readIndex = workspaceIndex(store, platformStore, workflowEngine, () => {
+      const index = bootstrap(true);
+      for (const run of index.workflowRuns) {
+        if (run.status === 'queued') run.queue = domainAPI.workflows.queueInfo(run);
+      }
+      return index;
+    });
     let activePort;
     function verifyRequest(request, authenticated) {
       const allowedHosts = [`127.0.0.1:${activePort}`, `localhost:${activePort}`];
@@ -252,6 +293,16 @@ export async function createWorkChoir(options = {}) {
         if (request.method === 'GET' && pathname === '/api/session') { json(response, 200, { token: sessionToken }); return; }
         if (!pathname.startsWith('/api/')) throw new AppError(404, 'not_found', 'Route not found.');
         verifyRequest(request, true);
+        if (request.method === 'POST' && pathname === '/api/capacity/check-guide') {
+          const { caseId, revision, slotId } = await body(request);
+          if (typeof caseId !== 'string' || !Number.isInteger(revision) || store.get(caseId).status !== 'queued') {
+            throw new AppError(409, 'queue_changed', 'The queue changed. Refresh the Case.');
+          }
+          if (!await capacity.checkGuide(domainAPI.runtime, revision, slotId)) {
+            throw new AppError(409, 'worker_unconfirmed', 'Docker could not confirm that the Guide sandbox is absent. Check the local Docker connection and worker status. The queue is still paused.');
+          }
+          json(response, 200, { released: true }); return;
+        }
         const workspace = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/(planning|guide|tickets|documentation)(?:\/([a-z-]+))?$/);
         if (workspace) {
           const [, domainId, area, action] = workspace;
@@ -299,11 +350,18 @@ export async function createWorkChoir(options = {}) {
           const receipt = platformStore.command(`squad:${request.headers['idempotency-key'] ?? ''}`, { ...input, domainId: squadMatch[1] }, () => domains.addSquad(squadMatch[1], input));
           json(response, receipt.duplicate ? 200 : 201, { squad: receipt.result, duplicate: receipt.duplicate }); return;
         }
+        if (request.method === 'POST' && pathname === '/api/development/preflight') {
+          const input = await body(request);
+          const project = input.caseId
+            ? projectFor(store.get(input.caseId).projectId, store.get(input.caseId))
+            : domains.repository(input.domainId, input.repositoryBindingId);
+          json(response, 200, await executor.sources.inspect(project)); return;
+        }
         const article = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/article$/);
         if (request.method === 'POST' && article) {
           if (!capabilities.codexAvailable) throw new AppError(422, 'executor_unavailable', 'The Developer requires a configured coding CLI.');
           const result = await editorial.assign(decodeURIComponent(article[1]), await body(request));
-          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store), duplicate: result.duplicate }); return;
+          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store, capacity), duplicate: result.duplicate }); return;
         }
         const publication = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/publication$/);
         if (request.method === 'POST' && publication) {
@@ -311,8 +369,31 @@ export async function createWorkChoir(options = {}) {
           json(response, 200, { publication: await editorial.check(publication[1]) }); return;
         }
         if (await domainAPI.handle(request, pathname, { body, json, response })) return;
-        if (request.method === 'GET' && pathname === '/api/bootstrap') { json(response, 200, { ...domainAPI.snapshot(), workflowEngine, projects: domains.list().map(safeDomain), domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples, cases: store.list().map(item => safeCase(item, store)), mode: demo ? 'demo' : 'private', capabilities, limitations, contextLimits }); return; }
-        if (request.method === 'GET' && pathname === '/api/cases') { json(response, 200, { cases: store.list().map(item => safeCase(item, store)) }); return; }
+        const ongoing = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/persistent(?:\/([a-z-]+))?$/);
+        if (ongoing) {
+          const [, domainId, action] = ongoing;
+          if (!action && request.method === 'GET') { json(response, 200, persistent.snapshot(domainId)); return; }
+          if (action && request.method === 'POST') {
+            const receipt = persistent.command(domainId, action, await body(request), request.headers['idempotency-key']);
+            json(response, 200, receipt); return;
+          }
+        }
+        const thread = pathname.match(/^\/api\/threads\/([a-zA-Z0-9-]+)$/);
+        if (request.method === 'GET' && thread) {
+          json(response, 200, workThread(store, platformStore, thread[1], url.searchParams.get('before'))); return;
+        }
+        if (request.method === 'GET' && pathname === '/api/bootstrap') {
+          const cursor = request.headers['x-workchoir-index'];
+          json(response, 200, cursor ? readIndex(cursor) : bootstrap(false)); return;
+        }
+        if (request.method === 'POST' && pathname === '/api/capacity') {
+          const input = await body(request);
+          const receipt = platformStore.command(request.headers['idempotency-key'], { operation: 'capacity', input }, () => input?.action === 'stop' ? capacity.stop(input) : capacity.configure(input));
+          if (input?.action === 'stop') capacity.signalStop();
+          executor.drain();
+          json(response, 200, receipt); return;
+        }
+        if (request.method === 'GET' && pathname === '/api/cases') { json(response, 200, { cases: store.list().map(item => safeCase(item, store, capacity)) }); return; }
         const issueMatch = pathname.match(/^\/api\/(?:projects|domains)\/([a-z0-9-]+)\/issues$/);
         if (request.method === 'GET' && issueMatch) {
           const project = domains.repository(issueMatch[1], url.searchParams.get('repositoryBindingId') || undefined, { legacy: pathname.startsWith('/api/projects/') });
@@ -336,13 +417,13 @@ export async function createWorkChoir(options = {}) {
             if (!issue) throw new AppError(409, 'issue_not_loaded', 'Load the project issue list before starting work from an issue.');
           }
           const attachments = normalizeAttachments(input.attachments);
-          const admitted = { projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
+          const admitted = { ...phased(project, input), ...(input.workflowId === 'development' && outcome(input)), projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
           const result = store.create(admitted, request.headers['idempotency-key'], () => {
             if (store.list().filter(record => ['queued', 'preparing', 'running', 'validating'].includes(record.status)).length >= 10) throw new AppError(429, 'queue_full', 'The local queue is full. Finish or cancel existing work.');
             store.saveContextFiles(attachments.files);
           });
           if (!result.duplicate) executor.enqueue(result.record.id);
-          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store), duplicate: result.duplicate }); return;
+          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store, capacity), duplicate: result.duplicate }); return;
         }
         const contextMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/context\/(\d{1,3})$/);
         if (request.method === 'GET' && contextMatch) {
@@ -354,10 +435,29 @@ export async function createWorkChoir(options = {}) {
           response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': content.length, 'Content-Disposition': `attachment; filename="context-file"; filename*=UTF-8''${encoded}`, 'Cache-Control': 'no-store' });
           response.end(content); return;
         }
-        const releaseMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/release(?:\/(observe|pause|resume|inspect|sync))?$/);
+        const deliveryMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/(plan|delivery)$/);
+        if (request.method === 'POST' && deliveryMatch) {
+          const [, id, action] = deliveryMatch;
+          const input = await body(request);
+          const record = action === 'plan' ? await delivery.startFrom(id, input) : await delivery.decide(id, input);
+          json(response, 202, { case: safeCase(store.get(record.id), store, capacity) }); return;
+        }
+        const recovery = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/continue$/);
+        if (request.method === 'POST' && recovery) {
+          const result = await recoverCase({ executor, releases, editorial, id: recovery[1], input: await body(request), codexAvailable: capabilities.codexAvailable });
+          json(response, result.duplicate ? 200 : 202, { case: safeCase(store.get(result.record.id), store, capacity), duplicate: result.duplicate }); return;
+        }
+        const releaseMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/release(?:\/(observe|pause|resume|inspect|sync|check-retry|retry))?$/);
         if (request.method === 'POST' && releaseMatch) {
           const [, id, action] = releaseMatch; const input = await body(request);
           if (!Number.isInteger(input.expectedRevision)) throw new AppError(400, 'revision_required', 'The current revision is required.');
+          if (action === 'check-retry') {
+            json(response, 200, { inspection: await releases.checkRetry(id, input) }); return;
+          }
+          if (action === 'retry') {
+            const record = await releases.retry(id, input);
+            json(response, 202, { case: safeCase(record, store, capacity) }); return;
+          }
           if (action === 'inspect' || action === 'sync') {
             const record = store.get(id);
             if (record.revision !== input.expectedRevision || record.release?.state !== 'merged') {
@@ -365,26 +465,26 @@ export async function createWorkChoir(options = {}) {
             }
             const options = { record, project: releases.authority(record), store, input, git: releases.git };
             if (action === 'inspect') json(response, 200, { inspection: await inspectReconciliation(options) });
-            else json(response, 200, { case: safeCase(await synchronizeRepository(options), store) });
+            else json(response, 200, { case: safeCase(await synchronizeRepository(options), store, capacity) });
             return;
           }
           const record = !action ? await releases.start(id, input) : action === 'observe' ? await releases.observe(id, input.expectedRevision) : action === 'pause' ? releases.pause(id, input.expectedRevision) : releases.resume(id, input.expectedRevision);
-          json(response, !action ? 202 : 200, { case: safeCase(record, store) }); return;
+          json(response, !action ? 202 : 200, { case: safeCase(record, store, capacity) }); return;
         }
-        const match = pathname.match(/^\/api\/cases\/([a-f0-9-]+)(?:\/(review|cancel|patch|apply))?$/);
+        const match = pathname.match(/^\/api\/cases\/([a-f0-9-]+)(?:\/(review|recheck|cancel|patch|apply))?$/);
         if (match) {
           const [, id, action] = match;
-          if (request.method === 'GET' && !action) { json(response, 200, safeCase(store.get(id), store)); return; }
+          if (request.method === 'GET' && !action) { json(response, 200, safeCase(store.get(id), store, capacity)); return; }
           if (request.method === 'GET' && action === 'patch') {
             const record = store.get(id);
             if (!record.evidence) throw new AppError(409, 'no_evidence', 'No review snapshot is available.');
             response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${id}.patch"`, 'Cache-Control': 'no-store' }); response.end(record.evidence.diff); return;
           }
-          if (request.method === 'POST' && ['review', 'cancel', 'apply'].includes(action)) {
+          if (request.method === 'POST' && ['review', 'recheck', 'cancel', 'apply'].includes(action)) {
             const input = await body(request);
             if (!Number.isInteger(input.expectedRevision)) throw new AppError(400, 'revision_required', 'The current revision is required.');
-            const record = action === 'review' ? await executor.review(id, input) : action === 'apply' ? await executor.apply(id, input) : executor.cancel(id, input.expectedRevision);
-            json(response, 200, { case: safeCase(record, store) }); return;
+            const record = action === 'cancel' ? executor.cancel(id, input.expectedRevision) : await executor[action](id, input);
+            json(response, 200, { case: safeCase(record, store, capacity) }); return;
           }
         }
         throw new AppError(404, 'not_found', 'Route not found.');
@@ -411,14 +511,23 @@ export async function createWorkChoir(options = {}) {
     maintain();
     guideTimer = setInterval(() => {
       if (closing || checkingGuide) return;
-      checkingGuide = discoverAll().then(() => guide.tick()).then(maintain).catch(() => {
+      checkingGuide = discoverAll().then(async () => {
+        if (executor.queue.length) {
+          const info = capacity.queueInfo();
+          if (info.canCheck) await capacity.checkGuide(domainAPI.runtime, info.revision, info.slotId);
+        }
+        await guide.tick();
+      }).then(maintain).catch(() => {
         console.error('Guide refresh interrupted. Inspect source status and retry the refresh.');
       }).finally(() => { checkingGuide = null; });
     }, 30_000);
     guideTimer.unref();
-    return { server, store, platformStore, domains, domainAPI, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
+    for (const id of resume) executor.enqueue(id);
+    const deliveryTimer = setInterval(() => delivery.advance(), 3000);
+    deliveryTimer.unref();
+    return { server, store, platformStore, domains, domainAPI, persistent, capacity, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
       if (closing) return; closing = true;
-      clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([temporal?.close(), editorial.close(), checkingGuide, writing]);
+      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([temporal?.close(), editorial.close(), checkingGuide, writing]);
       await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose)); store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});
     } };
   } catch (error) { clearInterval(relayTimer); await temporal?.close(); await executor?.stop(); await releases?.stop(); server?.close(); store?.close(); platformStore?.close(); await unlink(lockPath).catch(() => {}); throw error; }

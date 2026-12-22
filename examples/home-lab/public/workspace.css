@@ -77,3 +77,15 @@
 .hub-source{font-family:ui-monospace,Menlo,monospace}
 @media(max-width:1020px){.idea-row{grid-template-columns:42px minmax(0,1fr)}.idea-row>.hub-row{grid-column:2}.guide-map{grid-template-columns:1fr}.guide-lens{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.guide-lens strong{font-size:19px;margin:0}}
 @media(max-width:680px){.domain-tabs{gap:16px}.domain-tabs a,.guide-nav a{font-size:12px}.hub-grid,.plan-filters,.plan-history li{grid-template-columns:1fr;gap:8px}.hub-card,.idea-row,.stage-editor{padding:16px}.idea-row{gap:10px;grid-template-columns:30px minmax(0,1fr)}.idea-rank{min-height:32px}.work-hub .page-heading{align-items:flex-start;gap:8px}.work-hub .page-heading h1{font-size:34px}.path-level{width:160px}.hub-form fieldset{padding:8px}.guide-ask{gap:6px;padding:10px}.work-hub .heading-actions{width:100%}}
+.persistent-stack{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;overflow-wrap:anywhere;align-content:start}
+.persistent-stack .hub-card{display:grid;gap:14px;min-width:0}
+.persistent-stack .hub-card p,.thread-step small{color:#576254}
+.persistent-stack details summary{cursor:pointer;font-weight:600}
+.persistent-stack progress{width:100%;accent-color:var(--green)}
+.goal-measure{font:32px var(--serif)}
+.thread-list{padding:0 0 0 10px;list-style:none;margin:0}
+.thread-step{border-left:2px solid #cad7bd;padding:0 10px 19px 21px;position:relative;display:grid;gap:6px;white-space:pre-wrap}
+.thread-step::before{content:'';position:absolute;left:-6px;top:5px;width:10px;height:10px;background:var(--green);border-radius:50%;box-shadow:0 0 0 3px var(--paper)}
+.thread-step:last-child{padding-bottom:0}
+.thread-link{display:inline-flex;margin:0 12px 0 0}
+.persistent-stack .button[hidden]{display:none}

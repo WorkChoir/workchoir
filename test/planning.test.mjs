@@ -571,3 +571,22 @@ test('rejects invalid input and cannot reopen a dismissed Idea over a newer open
   await assert.rejects(send('update', { ...target(dismissed), status: 'open' }), rejected);
   assert.deepEqual(snapshot().ideas.filter(i => i.status === 'open').map(i => i.id), [successor.id]);
 });
+
+test('a linked Case follows the next attempt and cannot reuse approval of a prior attempt', async t => {
+  const { send, a, cases, activate, progress, dir } = fixture(t, true);
+  const lifecycle = await activate();
+  const { idea } = await send('idea', issue);
+  let { outcome } = await send('select', selected(idea, lifecycle));
+  const stageId = 'check';
+  const base = { domainId: a, projectId: a, workflowId: 'development' };
+  const makeApproval = digest => ({ status: 'accepted', evidence: { digest }, decision: { choice: 'accept', actionDigest: digest } });
+  const first = cases.create(base, 'first-attempt').record;
+  cases.update(first.id, makeApproval('first'), 'Initial approval');
+  outcome = await progress(outcome, 'evidence', { stageId, caseId: first.id });
+  const next = cases.create({ ...base, recoveryOf: first.id }, 'next-attempt').record;
+  await assert.rejects(progress(outcome, 'submit', { stageId }), { status: 409 });
+  cases.update(next.id, makeApproval('second'), 'Updated approval');
+  await assert.rejects(progress(outcome, 'submit', { stageId }), { status: 409 });
+  assert.equal(readTrace({ case: first.id }, dir).continuedBy, next.id);
+  assert.equal(readTrace({ case: next.id }, dir).recoveryOf, first.id);
+});

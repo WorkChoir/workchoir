@@ -34,3 +34,34 @@ function locationInGuide() {
 }
 window.addEventListener('scroll', locationInGuide, { passive: true });
 locationInGuide();
+
+function tryOption(selector, onSelect) {
+  const options = document.querySelectorAll(selector);
+  for (const button of options) {
+    button.addEventListener('click', () => {
+      for (const option of options) option.setAttribute('aria-pressed', String(option === button));
+      onSelect(button.dataset);
+    });
+  }
+}
+
+const stage = document.querySelector('#stage');
+if (stage) {
+  const status = document.querySelector('#status');
+  const effect = document.querySelector('#effect');
+  const paths = {
+    reset: [stage.textContent, status.textContent, effect.textContent],
+    answer: ['Change 2 · Show the hours', 'Checking scope · Use the visitor page',
+      'If the page fits the approved paths, the worker can retry change 2. You still review the next patch.'],
+    revise: ['New plan · All library branches', 'Design review · One calendar for all branches',
+      'The first merge stays. Change 2 stops. Review the revised design before the next worker starts.']
+  };
+  tryOption('[data-path]', ({ path }) => {
+    [stage.textContent, status.textContent, effect.textContent] = paths[path];
+  });
+}
+tryOption('[data-limit]', ({ limit }) => {
+  const archive = document.querySelector('#archive');
+  archive.textContent = limit === '2' ? 'Running' : 'Waiting for provider';
+  archive.classList.toggle('running', limit === '2');
+});

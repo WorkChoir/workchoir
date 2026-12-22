@@ -191,7 +191,7 @@ function ideaSources(c, idea, nested = false) {
 function progressForm(c, outcome, spec, stage, action, label, deliverable) {
   const { state, form, field, control, select, domain } = c;
   const note = control('textarea', '', { required: ['wait', 'rework', 'skip'].includes(action), maxlength: 4000 });
-  const cases = state.cases.filter(a => (a.domainId || a.projectId) === domain.id && a.workflowId === 'development');
+  const cases = state.cases.filter(a => (a.domainId || a.projectId) === domain.id && a.workflowId === 'development' && !a.deliveryMode && !a.continuedBy);
   const records = [...cases.filter(a => action === 'link' || a.status === 'accepted').map(a => ['case:' + a.id, 'Developer · ' + a.title]),
     ...state.workflowRuns.filter(r => r.domainId === domain.id && r.status === 'accepted').map(r => ['run:' + r.id, 'Run · ' + (r.name || r.id)])];
   const refs = select(action === 'link' ? records.filter(([id]) => id.startsWith('case:')) : [['', 'Owner observation'], ...records], '', { required: action === 'link' });
@@ -226,8 +226,13 @@ function stagePanel(c, outcome, idea, stage) {
       row(el('strong', {}, d.name), badge(d.status), text(d.required ? 'Required' : 'Optional'), active && change('evidence', 'Record result', d)),
       text(d.evidence && spec.deliverables.find(x => x.id === d.id)?.evidence), d.evidence.map(inspect))),
     stage.evidence.map(inspect), row(stage.caseIds.map(id => {
-      const item = state.cases.find(a => a.id === id);
-      return link('#case/' + id, (item?.title || 'Developer work') + ' · ' + c.labelFor(item?.release?.state || item?.status));
+      let item = state.cases.find(a => a.id === id);
+      const seen = new Set();
+      while (item?.continuedBy && !seen.has(item.id)) {
+        seen.add(item.id);
+        item = state.cases.find(a => a.id === item.continuedBy);
+      }
+      return link('#case/' + (item?.id || id), (item?.title || 'Developer work') + ' · ' + c.labelFor(item?.release?.state || item?.status));
     }), stage.runs.map(r => link('#run/' + encodeURIComponent(r.runId), 'Open workflow run'))),
     active && row(spec.workflowIds.filter(id => !stage.runs.some(run => run.workflowId === id)).map(id => {
       const flow = state.domainWorkflows.find(w => w.id === id);
