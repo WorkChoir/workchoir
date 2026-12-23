@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Follow the work · WorkChoir 0.2.0</title>
+<title>Follow the work · WorkChoir 0.3.0</title>
 <meta name="description" content="A hands-on Home Lab guide to work graphs, reviewed pull requests, Goal checks, approved lessons and shared worker limits.">
 <link rel="icon" href="workchoir.svg" type="image/svg+xml">
-<link rel="stylesheet" href="site.css?v=0.2.0">
-<script src="site.js?v=0.2.0" defer></script>
+<link rel="stylesheet" href="site.css?v=0.3.0">
+<script src="site.js?v=0.3.0" defer></script>
 </head>
 <body>
 <a class="skip" href="#thread">Skip to guide</a>
@@ -17,7 +17,7 @@
 </div></header>
 <main id="top">
 <div class="intro"><div class="wrap hero"><div>
-<div class="eyebrow"><span class="dot"></span>What’s new · 0.2.0</div>
+<div class="eyebrow"><span class="dot"></span>WorkChoir 0.3.0 · Home Lab</div>
 <h1>Follow the work<br>across reviews.</h1>
 <p>The library wants to publish accurate hours. One change has merged. The next needs a decision. See how a different answer changes the plan.</p>
 <div class="actions"><a class="start" href="#thread">Open the guide <span>↓</span></a><a href="./">First time here? →</a></div>
@@ -62,10 +62,12 @@
 <li><strong>Start research and design.</strong> Two read-only Codex sessions produce findings, decisions and one to eight ordered changes. Review the paths and tests. Request a revised design if the scope is wrong.</li>
 <li><strong>Approve plan and prepare first change.</strong> A fresh session prepares just that change. Inspect its patch, evidence and checks. Plan approval permits preparation of the sequence. Each patch still needs review.</li>
 <li><strong>Commit and open PR.</strong> This action can write to GitHub. Draft PR and manual merge are the defaults. Optional automatic merge requires passing checks and GitHub eligibility on the reviewed head. Missing checks block it.</li>
-<li><strong>Verify the result.</strong> Once GitHub confirms the merge, the next child checks that updated <code>main</code> includes it. After the last merge, verify the rollout or published page in its own Lifecycle stage.</li>
+<li><strong>Verify the result.</strong> Only merges with matching patch and approval evidence count. The next Worker checks that fresh <code>main</code> contains the previous merge. After the last change choose <strong>Verify outcome</strong> to record what you observed, or <strong>Plan missing work</strong> to describe the gap.</li>
 </ol>
 <p>Keep the host running for PR monitoring. Bookmarks, owner reviews and CI waits consume no model slot.</p></section>
 <section id="recover"><span class="step">03 / 08</span><h2>Recover without losing the decision</h2>
+<p>If a PR says <strong>Merge reported · needs verification</strong>, open the change to inspect its evidence. When available, <strong>Plan again from current main</strong> starts independent read-only research. The new design needs your approval.</p>
+<p>Choose <strong>Archive</strong> to file an inactive revision. Pending reviews stay undecided. A new revision resurfaces automatically. If two retries compete, open the Work thread to inspect both before repairing the history.</p>
 <p>Open the blocked record from the graph. The available controls depend on its evidence and whether publication has started.</p>
 <details open><summary>The worker needs an answer</summary><p>Choose <strong>Answer Developer</strong>, answer the specific question, then <strong>Answer and retry change</strong>. A read-only scope check decides whether a new attempt fits the approved plan. If the change is still in scope, a fresh worker can start. Both sessions use quota.</p></details>
 <details><summary>The original design no longer fits</summary><p>For example, the library now needs one live calendar for all branches. Choose <strong>Revise whole plan</strong>, check your direction and start research and design again. Starting the revision retires the stopped plan and its open change. Earlier merges stay in place. Review the new design before implementation.</p></details>
@@ -95,7 +97,8 @@
 <div>Archive · Check dates<strong id="archive">Waiting for provider</strong></div>
 <div>Library · Update guide<strong>Waiting for Library</strong></div>
 </div></div>
-<p><strong>Pause new model work</strong> lets existing jobs finish. <strong>Stop model workers</strong> requests cancellation too. An uncertain stop keeps its slot. Monitor previously authorized GitHub actions separately. These controls cannot recall a sent request.</p></section>
+<p><strong>Pause new model work</strong> lets existing jobs finish. <strong>Stop model workers</strong> requests cancellation too. An uncertain stop keeps its slot. Monitor previously authorized GitHub actions separately. These controls cannot recall a sent request.</p>
+<p>Open <strong>Workers</strong> to see why a question is waiting. You can cancel an unsent question. After a restart, a question that might have reached the model needs an explicit retry.</p></section>
 <section id="setup"><span class="step">08 / 08</span><h2>Run the examples</h2>
 <p>From the root of a fresh <a href="https://github.com/WorkChoir/workchoir">source checkout</a> with Git and Node.js 22.13 or later, start the five synthetic Domains.</p>
 <div class="code"><pre><code>npm ci --ignore-scripts

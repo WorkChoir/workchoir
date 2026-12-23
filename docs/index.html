@@ -3,50 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Get started · WorkChoir</title>
-<meta name="description" content="Build a local workspace with an agent, an evidence check and a decision for a person. A practical WorkChoir tutorial for builders.">
+<title>WorkChoir · From a question to a reviewed plan</title>
+<meta name="description" content="Start with a problem. Ask an advisor, combine Agent Skills and review a plan. Try the WorkChoir tutorial locally with no model or account.">
 <link rel="icon" href="workchoir.svg" type="image/svg+xml">
-<link rel="stylesheet" href="site.css?v=0.2.0">
-<script src="site.js?v=0.2.0" defer></script>
+<link rel="stylesheet" href="site.css?v=0.3.0">
+<script src="site.js?v=0.3.0" defer></script>
 </head>
 <body>
 <a class="skip" href="#step-1">Skip to instructions</a>
 <header><div class="wrap bar">
 <a class="word" href="#top"><img src="workchoir.svg" alt="" width="44" height="42">WorkChoir</a>
-<nav aria-label="Primary"><a href="workflows.html">Workflows</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
+<nav aria-label="Primary"><a href="#step-1">Get started</a><a href="#conversation">Examples</a><a href="https://github.com/WorkChoir/workchoir/blob/main/docs/platform.md">API</a><a href="https://github.com/WorkChoir/workchoir">GitHub ↗</a></nav>
 </div></header>
 <main id="top">
 <div class="intro"><div class="wrap hero"><div>
-<div class="eyebrow"><span class="dot"></span>WorkChoir 0.2.0 · Apache 2.0</div>
-<h1>Build your first<br>agent workflow.</h1>
-<p>Start with a decision at a community library. Then follow the work across agents, reviews and releases in Home Lab.</p>
-<div class="actions"><a class="start" href="#step-1">Start the tutorial <span>↓</span></a><a href="workflows.html">What’s new in 0.2.0 →</a></div>
+<div class="eyebrow"><span class="dot"></span>WorkChoir 0.3.0 · Apache 2.0</div>
+<h1>Turn a question<br>into a work plan.</h1>
+<p>WorkChoir brings people and AI agents together. Describe a problem, answer a specialist’s questions and review a plan. Run it once or save it for your team.</p>
+<div class="actions"><a class="start" href="#step-1">Start the tutorial <span aria-hidden="true">↓</span></a><a href="#conversation">Try the examples</a><a href="workflows.html">Follow a Case →</a></div>
 </div>
-<div class="sheet"><div class="line"><span>Community library</span><span class="flag">Needs review</span></div>
-<p class="question">When do we close on Saturday?</p>
-<div class="notices"><div>Door sign<strong>2 pm</strong></div><div>Newsletter<strong>4 pm</strong></div></div>
-<div class="line decision"><img alt="" src="workchoir.svg" width="38" height="36"><span><strong>Hours researcher</strong><small>Flag the conflict for the owner</small></span></div>
+<div class="sheet" aria-label="Community library example" role="group">
+<div class="line"><span>Community library</span><span class="flag">Sample chat</span></div>
+<p class="question">“People keep arriving after we close on Saturdays.”</p>
+<div class="line decision"><img alt="" src="workchoir.svg" width="38" height="36"><span><strong>Domain advisor</strong><small>What closing time do the door sign and newsletter give?</small></span></div>
+<div class="sample-options" hidden>
+<span class="sample-label">Choose a reply to see the plan</span>
+<div class="choices" role="group" aria-label="Saturday closing times">
+<button type="button" aria-pressed="false" aria-controls="sample-plan" data-reply="different">2 pm and 4 pm</button>
+<button type="button" aria-pressed="false" aria-controls="sample-plan" data-reply="same">Both say 2 pm</button>
+</div>
+</div>
+<div id="sample-plan" aria-live="polite" aria-atomic="true">
+<div class="sample-result" data-plan="different" hidden><strong>Compare the notices</strong>
+The Hours researcher records both times. You confirm which applies and when it takes effect.</div>
+<div class="sample-result" data-plan="same" hidden><strong>Trace the visitor’s journey</strong>
+Ask where visitors saw a later time. Review that source before changing two notices that agree.</div>
+</div>
+<noscript><p>When notices disagree, ask the owner to confirm the hours. If they agree, check where else visitors looked.</p></noscript>
 </div></div></div>
-<nav class="wrap routes" aria-label="Explore WorkChoir">
-<a href="workflows.html#delivery"><span>01 · Developer</span>Review a plan and its PRs ↗</a>
-<a href="workflows.html#goals"><span>02 · Goals</span>Follow an outcome over time ↗</a>
-<a href="workflows.html#workers"><span>03 · Workers</span>Try two Domains at once ↗</a>
-</nav>
 <div class="wrap content">
 <aside><nav aria-label="Tutorial steps"><strong>On this page</strong>
 <a href="#step-1"><b>01</b>Install from source</a>
 <a href="#step-2"><b>02</b>Open your workspace</a>
+<a href="#conversation"><b>↳</b>Ask and plan</a>
 <a href="#step-3"><b>03</b>Define what done means</a>
 <a href="#step-4"><b>04</b>Review the evidence</a>
 <a href="#step-5"><b>05</b>Make it your own</a>
 <a href="#step-6"><b>06</b>Connect a live Agent</a>
 <a href="#step-7"><b>07</b>Run and review</a>
-<a href="#next"><b>↗</b>Next steps</a>
 <a href="#help"><b>?</b>Troubleshooting</a>
 </nav></aside>
 <article>
-<p class="lead">Two notices disagree. Which time should a library publish?</p>
-<p>In this tutorial you’ll build a workspace for the volunteer who owns that decision. WorkChoir provides the API and keeps the records. Home Lab is an example of a UI you can build on top.</p>
+<p class="lead">Which closing time should visitors trust?</p>
+<p><strong>New in 0.3.0</strong> · <a href="https://github.com/WorkChoir/workchoir/blob/main/docs/starter-teams.md">Install a starter team</a>, <a href="https://github.com/WorkChoir/workchoir/blob/main/docs/backlog-sync.md">sync a backlog</a> or <a href="workflows.html#recover">recover a blocked change</a>. See the <a href="https://github.com/WorkChoir/workchoir/blob/main/CHANGELOG.md">upgrade notes</a> before reopening an existing workspace.</p>
+<p>The library door says 2 pm. The newsletter says 4 pm. In this tutorial you’ll help a volunteer find out which notice to correct. WorkChoir provides the API and keeps the records. Home Lab is an example of a UI you can build on top.</p>
 <p><strong>Steps 1–5</strong> use fictional data on your computer. You can finish a Case without a model, Docker or a GitHub account. <strong>Steps 6–7</strong> are optional and use a real provider.</p>
 <section id="step-1"><span class="step">01 / 07</span><h2>Install from source</h2>
 <p>Use a terminal on macOS or Linux with Git, npm and Node.js 22.13 or newer. Check the versions, then clone the official repository. Run the remaining commands from its root.</p>
@@ -66,6 +76,29 @@ npm run tutorial</code></pre><button type="button" class="copy" hidden>Copy</but
 <dt>Agent</dt><dd>Hours researcher is a draft. It can be granted context reading and research-note writing. It has no publication grant.</dd>
 <dt>Idea</dt><dd>Find “Check Saturday opening hours before the next newsletter” in <strong>Backlog</strong>. An Idea records a possibility. You choose whether to start a Case.</dd></dl>
 <p>Find <strong>Hours researcher</strong> under Squads and Agents and choose <strong>Inspect plan</strong>. You may see setup requirements. Leave the Agent in draft for now.</p>
+</section>
+<section id="conversation" aria-labelledby="conversation-title">
+<span class="step">Examples · No account required</span><h2 id="conversation-title">Start with what you’ve noticed</h2>
+<p>Open the <strong>local planning sheet</strong> link printed by the tutorial, or choose <strong>Community library → Ask</strong> and open the conversation about visitors arriving after closing. The <strong>Local outline</strong> worksheet lets you practice without a model. Try this reply.</p>
+<div class="code"><pre><code>Our door sign says 2 pm. The newsletter says 4 pm.
+I want both notices to show the hours the owner confirms.</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Choose <strong>Send reply → Review plan</strong>. Edit the proposed steps and evidence of success. Choose <strong>Download brief</strong> to keep a Markdown copy. The draft researcher cannot run a plan yet.</p>
+<h3>Compare two ways to use a plan</h3>
+<p>In another terminal at the repository root, run these scripted examples. They exercise WorkChoir’s conversation, Skill and review logic in memory. The replies, approvals and worker results are fixtures. Neither command changes your workspace.</p>
+<div class="code"><pre><code>npm run example:conversation
+npm run example:conversation -- --save</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<div class="routes">
+<div><strong>Run once</strong><p>The Hours researcher compares both notices. The run stops at <code>waiting_review</code> for your decision.</p></div>
+<div><strong>Save for reuse</strong><p>The same plan becomes an inactive Workflow draft. No Agent starts and no schedule is created.</p></div>
+</div>
+<p>A <strong>Skill</strong> gives an Agent a method. In this example, <em>Record decisions</em> and the <a href="https://github.com/WorkChoir/workchoir/blob/main/examples/first-platform/compare-notices/SKILL.md">compare-notices Skill</a> work together. A <strong>capability</strong> limits what the Agent can actually do.</p>
+<details><summary>Which Skill should I start with?</summary>
+<dl><dt>Investigate</dt><dd>Separate observations from possible causes. What could explain the late arrivals?</dd>
+<dt>Grill with docs</dt><dd>Clarify one decision at a time and record the agreement. Who can confirm Saturday hours?</dd>
+<dt>Wayfinder</dt><dd>Map open decisions and their dependencies. Which notices can we update once the hours are confirmed?</dd></dl></details>
+<details><summary>Do I need a Workflow, an Automation or a Lifecycle?</summary>
+<p>Choose <strong>Workflows</strong> to reuse steps on demand. Choose <strong>Automations</strong> to set up a weekly check. Choose <strong>Lifecycles</strong> when a Case must meet milestones such as correcting both notices and verifying the result. A one-time plan works on its own.</p></details>
+<p><a href="https://github.com/WorkChoir/workchoir/tree/main/examples/first-platform">Explore the starter files</a> · <a href="#step-7">Try a live conversation</a></p>
 </section>
 <section id="step-3"><span class="step">03 / 07</span><h2>Define what done means</h2>
 <p>Open <strong>Lifecycles → New lifecycle</strong>. Enter these stages in <strong>Describe the work</strong>, then choose <strong>Build diagram</strong>.</p>
@@ -101,22 +134,21 @@ WORKCHOIR_TUTORIAL_TEMPORAL_ADDRESS=127.0.0.1:7233 npm run tutorial</code></pre>
 <p>Wait for the coordinator to be ready. Reopen <strong>Hours researcher → Inspect plan</strong>. Check the two capabilities, provider, runtime and output boundary. Resolve any blockers before choosing <strong>Activate reviewed plan</strong>. Only continue when the Agent is active.</p>
 </section>
 <section id="step-7"><span class="step">07 / 07</span><h2>Run once, then review</h2>
-<p>In Community library choose <strong>Create workflow</strong>. Keep <strong>One Agent and owner review</strong> as the starting point. Name it <em>Check visitor information</em>. Set the objective to <em>Identify conflicting opening hours for owner review</em>.</p>
-<p>Select <strong>Hours researcher</strong> for the single Agent step. Keep <code>summary</code> as the required field, set maximum topics to zero and grant only <code>context.read</code> and <code>artifact.write</code>. Paste this into the step instructions.</p>
-<div class="code"><pre><code>The door sign says Saturday 10–14.
-The newsletter says Saturday 10–16.
-Summarize the conflict. Ask one question for the owner.
-Do not infer the correct time or publish anything.</code></pre><button type="button" class="copy" hidden>Copy</button></div>
-<p>Leave the public sources empty and the schedule off. Check the time and rework limits, then review the diagram and permissions. Choose <strong>Activate reviewed workflow</strong>, then <strong>Run now</strong>. Inspect the output and request rework if it chose a time without evidence. Accepting a summary records your decision. It does not publish an update or close a Case.</p>
+<p>With the Agent active, go to <strong>Community library → Skills → Create or import Skill</strong>. Assign <strong>Hours researcher</strong> and choose <code>examples/first-platform/compare-notices/SKILL.md</code> from your checkout. Review its instructions. Choose <strong>Add Skill → Record decisions</strong>, then <strong>Save Skill</strong>.</p>
+<p>Select <strong>Hours researcher</strong> in the Skill catalogue and choose <strong>Use compare-notices</strong>. This starts a new conversation with the specialist. In a Domain with a configured Guide Agent, you can also start with the <strong>Domain advisor</strong> and ask who can help.</p>
+<div class="code"><pre><code>People keep arriving after we close on Saturdays.
+Our door sign says 2 pm and the newsletter says 4 pm.
+Help me decide what to check. Leave the final choice to the owner.</code></pre><button type="button" class="copy" hidden>Copy</button></div>
+<p>Answer any follow-up questions. Choose <strong>Review plan</strong>. Keep one comparison step assigned to Hours researcher with <strong>compare-notices</strong>. Include both times in the brief. Require a summary that quotes both notices and asks the owner which hours apply.</p>
+<p>Choose <strong>Preview one-time workflow</strong> and inspect the Skill, <code>context.read</code>, <code>artifact.write</code> and final owner review. Choose <strong>Approve and run once</strong> when ready. Inspect the result. Request rework if it chose a time without evidence. Accepting a summary leaves the notices and the Case unchanged.</p>
+<p>For a repeatable comparison, return to the conversation and choose <strong>Save for reuse</strong>. Review the steps, preview again and select <strong>Save as reusable draft</strong>. Open <strong>Workflows</strong> to review and activate the draft. A weekly schedule needs its own review under <strong>Automations</strong>.</p>
 <p>To connect this workflow to a Case, add the activated workflow to the comparison stage in a new Lifecycle version. Select that version for the next Idea. Existing Cases keep their original version.</p>
 <p>When finished, stop the tutorial and run <code>docker compose -f deployment/compose.temporal.yml stop</code> on the dedicated deployment. Scheduled work needs the server and coordinator running.</p>
 </section>
-<section id="next"><span class="step">Next steps</span><h2>Keep the work moving</h2>
-<p>Explore <a href="workflows.html">the workflow guide</a> to follow a blocked change, approve reusable lessons and try different worker limits. To adapt this example, read the <a href="https://github.com/WorkChoir/workchoir/tree/main/examples">example folders</a> and the <a href="https://github.com/WorkChoir/workchoir/blob/main/CHANGELOG.md">upgrade notes</a>.</p></section>
 <section id="help"><span class="step">HELP</span><h2>Troubleshooting</h2>
 <details><summary>Port 4320 is busy</summary><p>Use <code>WORKCHOIR_TUTORIAL_PORT=4322 npm run tutorial</code> and open the printed URL. A second process cannot share a locked data directory.</p></details>
-<details><summary>Where are my existing Domains?</summary><p>The tutorial uses <code>.workchoir/tutorial</code>. Home Lab uses <code>.home-lab</code> by default. Check which server, configuration and data directory you started. For an existing installation, reopen its original launcher with the original state path. Avoid starting another server against the same directory.</p></details>
-<details><summary>My Agent cannot start</summary><p>The draft works without a worker. For a live run check the coordinator, sandbox readiness and provider sign-in. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">runtime guide</a>. Open <a href="workflows.html#workers">Workers</a> and the Case graph to see what is occupying capacity or blocking the queue.</p></details>
+<details><summary>I only see Local outline</summary><p>The tutorial starts with a draft Agent. The worksheet supports editing and downloading a brief. Follow <a href="#step-6">step 6</a> to enable a live specialist or try the <a href="#conversation">scripted examples</a> without a model.</p></details>
+<details><summary>My Agent cannot start</summary><p>The draft works without a worker. For a live run check the coordinator, sandbox readiness and provider sign-in. Review the <a href="https://github.com/WorkChoir/workchoir/blob/main/agent-runtime.md">runtime guide</a>. A queued run is waiting for a worker.</p></details>
 <details><summary>How can I contribute?</summary><p>Try the tutorial on a new setup and describe the first confusing step. <a href="https://github.com/WorkChoir/workchoir/issues/new/choose">Open a report</a> with synthetic data or read the <a href="https://github.com/WorkChoir/workchoir/blob/main/CONTRIBUTING.md">contributor guide</a>. Send security concerns through <a href="https://github.com/WorkChoir/workchoir/blob/main/SECURITY.md">private reporting</a>.</p></details>
 </section>
 </article></div></main>

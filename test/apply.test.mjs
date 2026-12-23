@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DevelopmentSources } from '../lib/development.mjs';
 import { Store } from '../lib/store.mjs';
 import { materializeContext, normalizeAttachments } from '../lib/attachments.mjs';
 import { createDemoRepository, Executor, inspectEvidence, prepareCheckout, runProcess, snapshot } from '../lib/executor.mjs';
@@ -50,6 +51,21 @@ async function prepare(f, change = checkout => writeFile(join(checkout, 'README.
 
 const command = record => ({ expectedRevision: record.revision, actionDigest: record.evidence.digest });
 const conflict = error => [409, 422].includes(error.status);
+
+test('a remote push after acceptance prevents local application even when local HEAD still matches', async t => {
+  const f = await fixture(t);
+  const base = await git(f.source, 'rev-parse', 'HEAD');
+  const before = await snapshot(f.source);
+  let current = base;
+  f.project.release = { enabled: true, baseBranch: 'main' };
+  f.executor.sources = new DevelopmentSources({ github: { getBase: async () => ({ sha: current }) }, git: {} });
+  const record = await prepare(f);
+  current = 'a'.repeat(40);
+  await assert.rejects(f.executor.apply(record.id, command(record)), { code: 'source_changed' });
+  assert.equal(f.store.get(record.id).application, undefined);
+  assert.deepEqual(await snapshot(f.source), before);
+  assert.equal(await git(f.source, 'rev-parse', 'HEAD'), base);
+});
 
 test('only an explicit apply writes the exact reviewed files, without staging or committing, and retries return the receipt', async t => {
   const f = await fixture(t, async source => {

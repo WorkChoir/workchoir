@@ -2,13 +2,11 @@
 
 [All examples](../README.md) · [First workspace](../first-platform/README.md) · [Interactive workflow guide](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade and rollback](../../CHANGELOG.md)
 
-In 0.2.0, use **All work → Work graphs** to follow a plan through review, **Goals & lessons** to track outcomes between Cases, and **Workers** to inspect capacity or pause new model work. Start with the local demonstration below. GitHub delivery and live role workflows have separate setup steps.
-
 This [WorkChoir](../../README.md) example supplies the UI, demonstration catalogue and launcher. Run commands from the WorkChoir repository root. See [the platform guide](../../docs/platform.md) to use the same API with a different interface.
 
 Home Lab is a local workspace for **Domains**, **Squads**, named **Agents**, and reviewed repository work. A Domain may bind several repositories or none. The original `projects` configuration, Case IDs, review receipts and GitHub release observations remain supported.
 
-The delivered Domain workflow slice provides guided setup, reusable company role templates, editable permissions and sequence previews, immutable handoffs, and an optional weekly schedule ending in owner review. Guided setup is a deterministic question flow; it does not call a model to interpret a conversation. Research suggestions and X and LinkedIn posts remain drafts. There is no social publisher.
+Start with **Ask an Agent** when you know the symptom and need help deciding what to do. Choose **Workflows** to reuse a manual sequence, or **Automations** to manage weekly schedules. The setup forms for Agents and workflows work without a model. Live conversations use the configured isolated Codex runtime. Research and social suggestions remain drafts. There is no social publisher.
 
 The supported live role-worker path in this slice is **local Docker microVM with Codex**, subject to its readiness checks and live verification. The fresh Local profile is unavailable because host read confinement is not implemented. Cloud remains unavailable even if a budget is configured: its boundary adapter is unfinished. Claude is a selectable configuration target, not a supported live role runtime in this release. These limits are separate from the existing standalone local Codex Development adapter.
 
@@ -38,6 +36,64 @@ Choose **Create Domain** from the portfolio. Choose **Software product** for a P
 - In **Organization settings**, select **Set up a connection** for a provider and Domain. Adapt the configuration example on the host. **Edit default** suggests an interval for future previews. Existing schedules stay unchanged.
 - Choose **Backlog** beside a Domain, then **Sync sources**. Preview before you confirm. [Try the offline board or connect a tracker](../../docs/backlog-sync.md).
 - In **Ask an Agent**, describe a symptom to the Domain advisor or choose a specialist and Skill. Review the proposed steps before running once or saving a reusable workflow. Model sessions and workflow execution need their respective [runtime](../../agent-runtime.md) and [coordinator](../../deployment/README.md).
+
+## Start with a problem
+
+For a self-contained practice workspace, run `npm run tutorial` and open the local planning sheet link printed by the starter. For a scripted comparison of a one-time run and a reusable draft, try [the Community library examples](../first-platform/README.md). Both work without a provider account.
+
+1. Open a Domain and select **Ask an Agent**. Try “The live site still shows the old version. What should we check first?” An existing Case also has **Ask about this Case**. Review the prefilled details before sending.
+2. Choose **Domain advisor** to consult available, approved Guide passages, or select a specific Agent to discuss the problem within its role. The advisor can suggest specialists. A specialist receives its role, the conversation and the selected Skill. Neither can inspect a live deployment or edit a repository in chat. Check **Guide sources** to see what supports an answer.
+3. Start with **Investigate**. Switch to **Grill with docs** for one decision at a time or **Wayfinder** to map dependencies across decisions. Reply as you learn more. Reopen the conversation to see decisions, terms, open questions, exclusions and suggested steps. You can prepare an editable question for another specialist or **Download brief** as Markdown.
+4. Choose **Review plan**. Edit the outcome, constraints and evidence of success. Choose an Agent and Skill for each of up to eight steps. **Preview one-time workflow** shows what workers receive, their permissions and the final owner review. **Approve and run once** needs an active team and the workflow coordinator. It creates a run without adding anything to the reusable library. **Save as reusable draft** is a separate choice, available even with the coordinator offline. A draft requires activation to run.
+5. For repository work in an enabled Domain with a connected repository, choose **Review with Developer** in the plan editor. This opens a separate Case form with the brief and success criteria. Confirm the repository and review the work there. The usual gates still apply to planning, patches, pull requests and releases.
+
+**Local outline** is a worksheet for use without a model. It cannot diagnose a problem. Live questions wait in the queue while all eligible workers are busy. You can close the page, reopen the saved conversation or choose **Cancel queued question** before dispatch. **Retry message** retries the same failed turn with its original Skill. **Edit message** lets you change the text before sending a new turn. A reply is a proposal. Review the plan before starting work. If the Guide evidence changes, start a fresh advisor conversation. Avoid putting secrets in messages, Skills or downloaded briefs.
+
+### Example of a site that still looks old
+
+> The production homepage still shows the old layout. The preview has the new one. Help me check what changed before we decide whether to rewrite anything.
+
+Choose **Investigate**. Ask which revision the preview used, which revision production serves and how each observation was collected. If no deployment evidence is available, keep that question open. A merged change alone cannot establish what visitors see.
+
+Use **Wayfinder** to order the open decisions. Check the production URL and deployed revision before blaming a template or cache. Use **Grill with docs** to record what counts as a fix. For instance, agree that a fresh visit to the production URL must show the expected version and preserve existing article links.
+
+Choose **Review with Developer** if the next check requires repository inspection. Confirm the repository and edit the prefilled brief before starting a Case. If the problem recurs, save a reviewed comparison as a reusable Workflow. A weekly check belongs in **Automations**.
+
+### Which tool fits?
+
+| Need | Use |
+| --- | --- |
+| Decide what might explain an old page | Ask an Agent |
+| Use a repeatable method for one step | Skill |
+| Control which operations the Agent may perform | Capability |
+| Prepare a set of checks once | One-time plan |
+| Repeat those checks whenever you choose | Workflow |
+| Run a weekly editorial sequence | Automation |
+| Track milestones such as investigation, implementation, release and live verification for many Cases | Lifecycle |
+
+A Workflow can help at one milestone. The Lifecycle can still require independent confirmation that the right version is visible in production after the Workflow finishes. A conversation or one-time plan works without a Lifecycle.
+
+### Give an Agent a Skill
+
+Open **Skills → Create or import Skill**. Assign an active specialist. For a practice file, use [compare-notices/SKILL.md](../first-platform/compare-notices/SKILL.md). Choose a local `SKILL.md`, review the text and edit the name if needed. Or write the instructions directly. **Add Skill** includes existing methods in order before your own instructions. A shared dependency is included once. The import reads up to 20,000 characters from the selected file. Review any private text before saving. Scripts, linked files, tool grants and schedules are never installed.
+
+Choose **Use** on a Skill or pick it under **Capabilities and Skills** on the Agent. In a reusable workflow or scheduled automation, set **Skill (optional)** for the corresponding Agent step and inspect the expanded instructions at preview. Reassigning an Agent requires choosing an available Skill for that Agent.
+
+## Archive workflow activity
+
+Choose **Archive** on a finished or blocked run, an inactive Case or a pending review. On a phased Developer plan the button is beside **Review design**. Archiving a pending review clears it from the Review inbox and work lists without approving, rejecting or starting anything. To undo, open **All work → Archived**, filter by Domain and choose **Restore**. Archived records still open from direct links and remain part of related work graphs. A new revision appears in the work lists again.
+
+Archiving one run leaves the workflow and future schedules active. Files, approval history, releases and linked Cases stay intact. Restoring a pending review returns it to the Review inbox. Active work and uncertain external actions stay visible.
+
+A confirmed stop before a push can be archived. If the push, a local change or the Worker’s shutdown is uncertain, the Case explains what to check. A timeout alone cannot release a Worker reservation.
+
+## When work needs attention
+
+- **Merge reported · needs verification** means GitHub reported a merge and WorkChoir lacks matching Evidence. Open the change to inspect its PR. For incomplete older records, choose **Plan again from current main** when offered. This starts new read-only research and design. You keep the original history and approve the new plan separately.
+- A verified merge still counts when local synchronization needs attention. Each new preparation checks that its isolated checkout includes the previous merge.
+- **Workers** shows queued questions and unconfirmed reservations. Use the offered check to inspect a Worker. A question that was never sent can resume when capacity returns. A call that might have started needs an explicit retry.
+- **Conflicting work history** means WorkChoir cannot safely select a continuation. Open the Work thread to compare the records. Dependent actions wait for manual repair.
+- **Sources disagree** on a Backlog card keeps both observations visible. With no controlling Case, look in **Waiting or review**. Choose the supporting source when adding an Idea. See [Backlog sync](../../docs/backlog-sync.md).
 
 ## Plan work in a Domain
 
@@ -107,6 +163,50 @@ The publishing sequence researches up to three useful topics, prepares content p
 New editorial results show [research evidence checks](../../research-quality.md) alongside recommendations. Check capture failures, article dates, source links and per-topic warnings before accepting. A source link alone cannot establish that a claim is true. Earlier review receipts retain their original evidence.
 
 Temporal owns durable schedules, timers and review waits. The local business journal/outbox is `platform.sqlite`; existing Cases stay in `homelab.sqlite`. The supplied coordinator's PostgreSQL stores Temporal data, not Home Lab business records. Install dependencies with `npm ci --ignore-scripts` and follow the [coordinator guide](../../deployment/README.md), then start Home Lab with `HOMELAB_TEMPORAL_ADDRESS=127.0.0.1:7233`. The UI shows coordinator readiness; there is no local cron fallback. Keep the host running for scheduled work.
+
+### Paste or reuse a workflow
+
+Choose **Paste workflow** in a Domain or on **Workflows**. Paste the following outline or choose **Try example** to use names from your Domain.
+
+```markdown
+# Improve the reading experience
+Help a first-time visitor find a useful article.
+
+## Researcher | Map the reader journey
+Identify one obstacle using the supplied evidence.
+Include the source, the affected step and any uncertainty.
+
+## Designer | Test a change
+Use the research handoff to propose two options.
+Recommend one and describe how to test it on a phone and with a keyboard.
+```
+
+- Use one `#` title and objective, then 1–11 `## Agent name | Step name` sections. Put each step’s instructions and acceptance criteria beneath its heading. Use `###` for headings inside instructions. Escape a literal pipe in an Agent name with `\|`.
+- Home Lab matches active, workflow-eligible Agents by name within the selected Domain. Choose an Agent manually for ambiguous or missing matches. One final **Owner review** is automatic. A trailing `## Owner review` is optional.
+- If the first Agent can read public sources, you can select a configured Domain source to request `research.read` for step 1. **Edit steps and permissions** opens the complete editor. Inspect the assignments, outputs, sources and permissions before saving.
+- **Preview permissions and plan** saves the draft. Choose **Keep draft and close** or **Activate reviewed workflow**. Manual workflows wait for **Run now**. The steps hand off in sequence and end with your decision. Publication requires separate approval.
+
+On a workflow card, **Reuse steps** opens the displayed version as a new outline. Use **Copy outline** to share the text, or choose another Domain to remap the Agents. Check the prose for private details before sharing. The copy starts manually with fresh step IDs and basic context and artifact permissions. Schedules, source lists, repository bindings, extra permissions, output contracts, run history and approvals stay with the original workflow.
+
+### Review the handoff
+
+Open a run at **Owner review**. The final summary, questions and file count appear above the graph. The file list groups the latest handoffs by step, with the last step first. Select a filename to read it, **Expand** for more space or **Download** for the original. The timeline retains earlier versions, downloads and checksums. Most steps can return a written result without files.
+
+For a **Designer** or a role based on Designer, allow PNG or JPEG in **Permitted artifact formats**. WorkChoir renders a desktop and a mobile image for every proposed direction. **Workflow output → Design previews** shows the pairs together, including earlier Designer steps when a Developer follows. Open any preview to inspect the full page or download the image. These are proposed layouts. Verify the implementation separately.
+
+If a proposal has missing, blank or duplicate layouts, the Designer step pauses. Check the explanation, enter a correction and choose **Answer and retry step** within the workflow’s rework allowance. For older workflows without image permissions, edit and approve the formats before starting new work.
+
+The viewer supports Markdown, plain text, JSON, PNG and JPEG. Markdown headings provide section navigation, and **View layouts** jumps to a wireframe, mockup or annotated layout heading. Text previews stop at 200 KB. Embedded links, HTML and remote images stay inert. The server verifies the original bytes before returning a file.
+
+For a legacy text-only Designer review that permits images, **Draft mockup request** fills an empty review note when rework is available. Check the target step and edit the note before choosing **Request rework**. Previewing files and drafting a note leave the run unchanged.
+
+### Hand a client design to the Development Squad
+
+1. Open the Domain. Home Lab suggests a **Development Squad** for each detected Web, Android, iOS or Desktop repository and for a publishing site. **Edit routing** overrides the default. Use **Set up Development Squad** for an unrecognized client. Select all applicable platforms, including **Other** for a custom client. A repository can also declare `"clients": ["Web", "iOS"]`. The default uses the Domain’s sole active, eligible Designer. If several qualify, choose one.
+2. Finish the workflow with a Designer step and owner review. Select one direction and the target repository. Include any conditions in the review note. **Accept and start Developer planning** sends the selected desktop and mobile images, supporting documents from the latest handoffs, and a decision record with your comment. **Accept design only** saves the decision without starting a Case. For an earlier accepted design with paired previews, use **Start Developer planning**.
+3. **Open Developer work** follows the latest plan. Read-only research and planning require a live Codex Developer, an enabled GitHub release binding and the pinned dependencies. If preparation is blocked, fix the reported prerequisite and choose **Retry Developer planning** on the accepted run. No new design approval is needed for an unchanged handoff.
+4. If the Developer needs a design decision, the Case links to a Designer workflow. If no eligible Designer is assigned, use **Edit routing** and then **Retry design request** on the Case. Review the answer and its files. **Accept and start Developer planning** keeps the original brief, adds the approved files and starts a fresh plan. The work graph links the question, answer and revised plan. Up to two clarification rounds can run automatically.
+5. Review the plan before starting implementation. Each patch, pull request and release keeps its own approval rules. Accepting a design grants no permission to edit code or publish.
 
 ### Work threads, Goals and lessons
 
@@ -238,12 +338,19 @@ Each optional log must come from the corresponding command in [Verify and diagno
 ## Implement a specification in small PRs
 
 1. Open **New work**. Select a live Development repository with Codex and GitHub release enabled. Choose **Working implementation** and **Research → design review → sequential PRs**. Choose **One reviewed patch** for a small fix. Use **Documentation or audit** when a written assessment is the intended outcome.
-2. Attach the specification, describe the outcome and name the behavior or checks you expect. Review the displayed GitHub base, local divergence and dependency availability. To reuse a completed standalone Case, open **Plan implementation from this brief**. The resulting plan has its own authorization.
+2. Attach the specification and name the behavior or checks you expect. When you choose **Review with Developer** in a conversation, fill in **Implementation goal**. For example, “Show the project cards on the public homepage and verify they open on mobile.” The Advisor brief stays visible for background. For a direct request the goal is optional when the objective already specifies the result. Review the displayed GitHub base, local divergence and dependency availability. To reuse a completed standalone Case, open **Plan implementation from this brief**. The resulting plan has its own authorization.
 3. Choose **Start research and design**. Two read-only Codex sessions inspect the repository and produce cited findings, architectural decisions and one to eight ordered changes. Each change includes an objective, up to 20 exact file paths and verification criteria. The decisions remain in the plan. If the repository should contain a decision document, include that file in the scope of an implementation change.
 4. Review the paths and tests. **Request revised design** starts fresh planning with your direction. **Approve plan and prepare first change** grants permission to prepare that sequence. You can pause future preparations. Existing workers and open PRs have separate controls.
 5. Open the first change. Its worker has a fresh checkout, the original brief, approved decisions and only that change’s instructions. A notes-only result, explicit worker blocker or change outside its file list fails independent checks. Path checks cannot prove behavior. Inspect the patch and verify the proposed tests before accepting.
 6. Approve the exact patch, then choose **Commit and open PR**. Draft with manual merge is the UI default. Follow CI and repository reviews in the change. A local application, a push, a closed PR or successful checks alone cannot unlock the next worker.
-7. Leave Home Lab running. After GitHub confirms the reviewed PR head merged, the next child checks that its fresh `main` includes that merge. It stops on missing ancestry. Interruptions and uncertain effects need inspection. Once every PR has a confirmed merge, the plan displays **All PRs merged**. Deployment or publication evidence belongs to a separate lifecycle stage.
+7. Leave Home Lab running. After GitHub confirms the reviewed PR head merged, the next child checks that its fresh `main` includes that merge. It stops on missing ancestry. Interruptions and uncertain effects need inspection. Once every PR has a confirmed merge, open the parent plan for **Verify outcome**.
+8. Check the actual result. Record your observed behavior and evidence, such as a deployed URL or a test report. Home Lab saves your assessment against the final merge. Deployment and publication still have separate lifecycle checks. If the result falls short, choose **Plan missing work**, specify the missing behavior and review the new design. The same choices apply to older merged plans without outcome evidence.
+
+### Choose the Developer model
+
+For a live local Codex Developer, select **Developer model** and **Reasoning effort** before starting. The selection applies to research, design and each change in that plan. A retry or revised plan lets you choose again. The Case shows your requested settings. **Codex default** leaves the choice to the CLI, which runs isolated from your personal configuration. Higher reasoning may use more time and quota.
+
+Home Lab reads the local Codex model list when the server starts. If no choices appear, refresh the model catalog in the host Codex installation and restart Home Lab. The list may be stale and the provider may reject a selection. These controls leave Docker workers and Domain conversations unchanged. Reapplying an existing patch uses no model.
 
 ### When a change is blocked
 
@@ -257,6 +364,10 @@ As you type, Home Lab suggests a plan revision for common changes of direction. 
 Opening the dialog leaves work untouched. Starting revision retires the old plan and its open change together. Two read-only sessions use current GitHub `main`, the original attachments and the previous result. Merged changes remain in the repository. The work graph follows the new plan. Review the new design, files and checks before approving any implementation. Previous plan and patch approvals stay with their original Cases.
 
 Revision is available when the current preparation has stopped and no release, local application or reconciliation has started for that change. If another tab changes the work, refresh before submitting.
+
+Each change starts from the current GitHub `main` in an isolated checkout. The host checks the commit again before the Developer can write, including after a long scope review. WorkChoir also checks before accepting a patch, applying it locally, publishing the branch, creating the PR and requesting an automatic merge. If the branch advances after a push, inspect the published branch or open PR on GitHub. WorkChoir keeps its receipt and stops automatic merge when the reviewed base differs.
+
+An open review rechecks GitHub when you return to the tab and once a minute while visible. If the base changed, compare the two revisions before choosing a new attempt. A merge updates GitHub. To check your working copy, open the final change and choose **Check local repository**. Review the proposed update before choosing **Synchronize local repository**. Deployment is separate.
 
 Serial preparation avoids overlapping branches within the plan. Other writers can still change `main`. Use **Check source** and **Refresh against main** when that happens. A refresh can try the old patch without a model, or start a new preparation with feedback. It preserves the brief, issue snapshot, attachments and approved change scope. A conflict stops the attempt. A new review and separate authorization are always required. The earlier attempt stays read-only and links to its successor. Publication uncertainty requires reconciliation first.
 
@@ -325,6 +436,8 @@ The UI uses same-origin JSON endpoints. The server validates loopback host/origi
 | `GET /api/bootstrap` | Domains (plus the legacy `projects` alias), Squads, Agents, role templates, workflows/runs, Cases, coordinator readiness and limitations |
 | `GET /api/diagnostics` | Authenticated coordinator state and up to 100 recent distinct failures with counts, correlation IDs and recovery guidance |
 | `GET/POST /api/domains` | List or create Domain metadata; host resource bindings remain private configuration |
+| `GET /api/domains/:id/conversations` | List conversation titles, available Skills and advisor availability |
+| `POST /api/domains/:id/conversations/:action` | [Open or continue a conversation, compose a Skill, preview, save or run a plan](../../docs/platform.md#conversations-and-skills) |
 | `GET /api/domains/:id/planning` | Visible Ideas, Cases, Lifecycle drafts, active versions and starter templates |
 | `POST /api/domains/:id/planning/:action` | Chat, draft, preview, activate or revoke a selection rule. Capture, update, relate, import, refresh and select Ideas. Record progress on a Case. |
 | `GET /api/domains/:id/guide` and `POST /api/domains/:id/guide/:action` | Source versions, cited questions, conflicts, handbook review, sharing and linked Ideas |

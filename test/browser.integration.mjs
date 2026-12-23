@@ -127,7 +127,7 @@ ${markdown}POST
       push: async () => { remote.pushes++; },
     },
     github: {
-      getBase: async () => ({ sha: (await readFile(join(source, '.git/refs/heads/main'), 'utf8')).trim() }),
+      getBase: async () => ({ sha: remote.base || (await readFile(join(source, '.git/refs/heads/main'), 'utf8')).trim() }),
       findPullRequest: async () => remote.pr,
       createPullRequest: async request => {
         remote.requests.push(request);
@@ -164,6 +164,91 @@ ${markdown}POST
   const proposal = summary => finish(run.id, { summary, topics: [{ title }] });
   return { app, browser, remote, source, run, finish, proposal, root };
 }
+
+test('archive a pending design from its Case header and restore reviews without making a decision', { timeout: 36_000 }, async t => {
+  const { app, browser, run, proposal } = await fixture(t);
+  proposal('For review only');
+  const pending = app.platformStore.get('workflowRuns', run.id);
+  const root = app.store.create({ projectId: 'editorial', domainId: 'editorial', repositoryBindingId: 'primary',
+    title: 'Refresh homepage', objective: 'Implement the new layout', workflowId: 'development', context: 'project-work',
+    executor: 'codex', deliveryMode: 'phased', expectedOutcome: 'implementation' }, 'archive-design').record;
+  const plan = app.store.update(root.id, { status: 'design_review', planDigest: 'approval-unchanged',
+    design: { decisions: 'Use the shared layout.', changes: [{ title: 'Update the page', files: ['page.mjs'],
+      objective: 'Change the layout.', validation: 'Check the page.' }] } }, 'Ready for review');
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const header = page.locator('.delivery-page .attempt-title').first();
+  await page.goto(app.url + '/#case/' + plan.id);
+  await header.getByText('Review design').waitFor();
+  await header.getByRole('button', { name: 'Archive', exact: true }).click();
+  await header.getByRole('button', { name: 'Restore', exact: true }).waitFor();
+  await page.reload();
+  await header.getByText('Archived', { exact: true }).waitFor();
+  await page.goto(app.url + '/#reviews');
+  await page.getByText('1 pending decision').waitFor();
+  assert.equal(await page.locator('.review-card').count(), 0);
+  await click('Archive Weekly topics');
+  await page.getByText('A clear inbox.').waitFor();
+  await click('View archive');
+  await click('Restore Weekly topics');
+  await page.getByText('Weekly topics', { exact: true }).waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: /Refresh homepage/ }).click();
+  await header.getByRole('button', { name: 'Restore', exact: true }).click();
+  await header.getByRole('button', { name: 'Archive', exact: true }).waitFor();
+  await page.goto(app.url + '/#reviews');
+  await page.getByText('2 pending decisions').waitFor();
+  await page.locator('.review-card').getByText('Refresh homepage').waitFor();
+  assert.deepEqual(app.store.get(plan.id), plan);
+  assert.deepEqual(app.platformStore.get('workflowRuns', run.id), pending);
+  assert.equal(app.store.deliveryParts(plan.id).length, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('archive a workflow run and Case, reopen history and restore them across views', { timeout: 45_000 }, async t => {
+  const { app, browser, run, finish } = await fixture(t);
+  finish(run.id, { status: 'no_change', summary: 'No new topics today.' });
+  const result = app.platformStore.get('workflowRuns', run.id);
+  const c = app.store.create({ projectId: 'editorial', workflowId: 'development', context: 'project-work',
+    title: 'Closed investigation', objective: 'Check the old page.' }, 'closed-activity').record;
+  app.store.update(c.id, { status: 'failed', error: 'Test failure.' }, 'Failed');
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const runLink = page.locator('a.work-row[href="#run/' + encodeURIComponent(run.id) + '"]');
+  await page.goto(app.url + '/#workflows');
+  await runLink.waitFor();
+  await click('Archive Weekly topics');
+  await page.getByText('All runs archived').waitFor();
+  assert.equal(await runLink.count(), 0);
+  await page.reload();
+  await click('View archive');
+  await page.waitForURL('**/#work/archived');
+  await page.reload();
+  await runLink.click();
+  await page.getByText('No new topics today.', { exact: true }).first().waitFor();
+  await click('Restore Weekly topics');
+  await page.getByRole('button', { name: 'Archive Weekly topics' }).waitFor();
+  assert.deepEqual(app.platformStore.get('workflowRuns', run.id), result);
+  await page.goto(app.url + '/#work');
+  await click('All work');
+  await runLink.waitFor();
+  await click('Archive Closed investigation');
+  await page.getByText('Closed investigation', { exact: true }).waitFor({ state: 'hidden' });
+  await click('Archived');
+  await page.getByText('Closed investigation', { exact: true }).waitFor();
+  assert.equal(await runLink.count(), 0);
+  assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
+  await click('Restore Closed investigation');
+  await page.getByText('No archived activity').waitFor();
+  await click('Needs attention');
+  await page.getByText('Closed investigation', { exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
 
 test('editorial review through local application, draft PR, publication and social review in Chromium', { timeout: 90_000 }, async t => {
   const { app, browser, remote, source, run, finish, proposal } = await fixture(t);
@@ -259,6 +344,32 @@ test('editorial review through local application, draft PR, publication and soci
   assert.deepEqual(errors, []);
 });
 
+test('returning to an open review detects a remote push and disables both local apply and publication', { timeout: 60_000 }, async t => {
+  const { app, browser, remote } = await fixture(t);
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  page.setDefaultTimeout(7500);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(app.url);
+  await button('New work').first().click();
+  await page.locator('.source-summary').getByText('GitHub main').waitFor();
+  await page.getByLabel('Work title').fill('Review from GitHub main');
+  await page.getByLabel('The objective').fill('Update the greeting.');
+  await page.getByLabel('Expected result').selectOption('change');
+  await button('Prepare work').click();
+  await button('Accept prepared result').click();
+  await page.locator('.attempt-panel .source-summary').waitFor();
+  const apply = button('Apply patch to repository');
+  const publish = button('Commit and open PR');
+  assert.ok(await apply.isEnabled() && await publish.isEnabled());
+  remote.base = 'f'.repeat(40);
+  await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+  await button('Refresh against main').waitFor();
+  assert.ok(await apply.isDisabled() && await publish.isDisabled());
+  assert.match(await page.locator('.attempt-panel').innerText(), /GitHub main moved from [a-f0-9]{8} to ffffffff/);
+  assert.equal(remote.pushes, 0);
+  assert.equal(app.store.list().length, 1);
+});
+
 test('Developer work can move to a new base only as a separate review', { timeout: 60_000 }, async t => {
   const { app, browser, remote, source } = await fixture(t);
   const page = await browser.newPage({ serviceWorkers: 'block' });
@@ -340,7 +451,9 @@ test('a blocking question waits for an answer and returns to its own step before
 });
 
 test('phased Developer design approval creates one change at a time against the previous merge', { timeout: 75_000 }, async t => {
-  const { app, browser, remote, source } = await fixture(t);
+  const { app, browser, remote, source, root } = await fixture(t, { codexCatalog: [
+    { slug: 'example-codex', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
+  ] });
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   page.setDefaultTimeout(13000);
   const errors = [];
@@ -350,6 +463,10 @@ test('phased Developer design approval creates one change at a time against the 
   await page.goto(app.url);
   await button('New work').first().click();
   await page.getByLabel('Work title').fill('Make greetings robust');
+  const goal = 'Greet readers on the public homepage.';
+  await page.getByLabel('Implementation goal').fill(goal);
+  await page.getByLabel('Developer model').selectOption('example-codex');
+  await page.getByLabel('Reasoning effort').selectOption('high');
   await page.getByLabel('The objective').fill('Read the specification, document decisions and implement in small changes.');
   await page.locator('input[type=file]:not([webkitdirectory])').first().setInputFiles({
     name: 'spec.md', mimeType: 'text/markdown', buffer: Buffer.from('Normalize whitespace and handle an empty value.'),
@@ -404,6 +521,54 @@ test('phased Developer design approval creates one change at a time against the 
   assert.notEqual(second.checkoutPath, firstChange.checkoutPath);
   assert.equal(second.decision, null);
   assert.equal(second.release, undefined);
+  assert.equal(second.implementationGoal, goal);
+  assert.deepEqual(plan.developerModel, { model: 'example-codex', reasoningEffort: 'high' });
+  assert.deepEqual(second.developerModel, plan.developerModel);
+  assert.equal((await readFile(join(root, 'selected-model'), 'utf8')).trim().split('\n').length, 4);
+  const commitSha = 'a'.repeat(40);
+  app.store.update(second.id, { status: 'accepted', decision: { choice: 'accept', actionDigest: second.evidence.digest },
+    release: { state: 'merged', baseBranch: 'main', commitSha, actionDigest: second.evidence.digest,
+      pr: { number: 8, headSha: commitSha, mergeSha: 'b'.repeat(40) } } }, 'Simulated final merge');
+  app.store.update(plan.id, { status: 'delivered' }, 'Legacy plan closed on merge');
+  await link('Back to implementation plan').click();
+  await button('Plan missing work').waitFor();
+  // Only a child changes. The compact cursor must invalidate its parent and
+  // both the progress view and actions must stop trusting the old receipt.
+  const finalChild = app.store.get(second.id);
+  const oldRevision = app.store.get(plan.id).revision;
+  const { token } = await (await fetch(app.url + '/api/session')).json();
+  const snapshot = cursor => fetch(app.url + '/api/bootstrap', {
+    headers: { Authorization: 'Bearer ' + token, 'X-WorkChoir-Index': cursor },
+  }).then(response => response.json());
+  const before = await snapshot('start');
+  app.store.update(second.id, { release: { ...finalChild.release, actionDigest: 'different-review' } });
+  const delta = await snapshot(before.cursor);
+  assert.equal(delta.changes.find(row => row.id === plan.id).delivery.verifiedCount, 1);
+  // An idle tab refreshes every 15 seconds.
+  await page.getByText('1 of 2 merged', { exact: true }).first().waitFor({ timeout: 22000 });
+  await button('Plan again from current main').waitFor();
+  assert.equal(await button('Verify outcome').count(), 0);
+  assert.equal(app.store.get(plan.id).revision, oldRevision);
+  await page.getByText('Merge reported · needs verification', { exact: true }).first().waitFor();
+  await button('Plan again from current main').click();
+  await page.getByText(/No approvals carry over/).waitFor();
+  await button('Close setup').click();
+  app.store.update(second.id, { release: finalChild.release });
+  await page.reload();
+  await button('Plan missing work').click();
+  const dialog = page.locator('#setup-dialog');
+  assert.equal(await dialog.getByLabel('Developer model').inputValue(), 'example-codex');
+  assert.equal(await dialog.getByLabel('Reasoning effort').inputValue(), 'high');
+  assert.equal(await dialog.getByLabel('Implementation goal').inputValue(), goal);
+  await button('Close setup').click();
+  await button('Verify outcome').click();
+  await dialog.getByLabel('Observed behavior').fill('The greeting renders on the homepage.');
+  await button('Confirm outcome').click();
+  await dialog.getByText('Enter both the observed behavior and its evidence.').waitFor();
+  await dialog.getByLabel('Evidence').fill('Smoke test report 23');
+  await button('Confirm outcome').click();
+  await page.getByText('Smoke test report 23', { exact: true }).waitFor();
+  assert.equal(app.store.get(plan.id).outcomeReview.merge, 'b'.repeat(40));
   assert.equal(remote.pushes, 1);
   assert.equal(remote.requests.length, 1);
   assert.deepEqual(errors, []);
@@ -1465,4 +1630,32 @@ test('a blocked queue explains the Guide failure and recovers the original Case 
   assert.equal(app.store.get(record.id).status, 'review_ready');
   assert.equal(await panel.count(), 0);
   assert.equal(remote.pushes, 0);
+});
+
+test('a stopped pre-push release can be filed and restored, an uncertain push explains the hold', { timeout: 30_000 }, async t => {
+  const { app, browser } = await fixture(t);
+  const original = app.store.create({ projectId: 'editorial', domainId: 'editorial', repositoryBindingId: 'primary',
+    title: 'Archived preview', objective: 'Check the preview', workflowId: 'development',
+    context: 'project-work', executor: 'codex' }, 'archive-pre-push').record;
+  const release = { state: 'blocked', beforePush: true, reason: 'Release stopped before push.',
+    repository: 'example-owner/site', baseBranch: 'main', branch: 'test/preview' };
+  const accepted = app.store.update(original.id, { status: 'accepted', decision: { choice: 'accept', actionDigest: 'a'.repeat(64) },
+    evidence: { digest: 'a'.repeat(64), files: [], checks: [], diff: '' }, release });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(6000);
+  await page.goto(app.url + '/#case/' + original.id);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Archive').click();
+  await button('Restore').waitFor();
+  await page.reload();
+  await button('Restore').click();
+  await button('Archive').waitFor();
+  assert.deepEqual(app.store.get(original.id), accepted);
+  app.store.update(original.id, { release: { ...release, pushedAt: '2026-01-01T00:00:00Z' } });
+  await page.reload();
+  await page.getByText(/Check the GitHub release before archiving/).waitFor();
+  assert.equal(await button('Archive').count(), 0);
+  assert.deepEqual(errors, []);
 });

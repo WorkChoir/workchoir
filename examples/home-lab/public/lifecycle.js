@@ -185,6 +185,10 @@ export function lifecycleView(c) {
   const description = text(c.templates[0].objective);
   starter.onchange = () => { description.textContent = c.templates[starter.selectedIndex].objective; };
   return el('div', {}, section('Lifecycles', 'Define the milestones that prove an outcome, from first decision to delivery.', create),
+    card(el('h3', {}, 'When do I need a Lifecycle?'),
+      text('Use one when Cases follow the same milestones. For a website fix, a Workflow can investigate a stale deployment and prepare a patch. The Lifecycle keeps the Case open until someone verifies the public page.'),
+      el('div', { class: 'talk-path' }, ['Issue confirmed', 'Fix reviewed', 'Live page verified'].map(title => el('span', {}, title))),
+      text('A stage can require human review, a wait or several Workflows. For a single question or one-time plan, start with Ask.')),
     card(el('h3', {}, 'Start from a template'), description, row(starter, actions('Use template', () => edit(c, structuredClone(c.templates[starter.selectedIndex]))))),
     !lifecycles.length && card(c.empty('Design your first path', 'Start with a description, then edit the diagram and preview the decisions.')),
     lifecycles.map(l => card(

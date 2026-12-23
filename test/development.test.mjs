@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { GitReleaseAdapter } from '../lib/git-release.mjs';
 import { Store } from '../lib/store.mjs';
 import { DevelopmentSources, outcome, outcomeChecks, reapply, recoverCase, recoveryOptions, withDependencies } from '../lib/development.mjs';
-import { createDemoRepository, inspectEvidence, prepareCheckout, runProcess } from '../lib/executor.mjs';
+import { Executor, createDemoRepository, inspectEvidence, prepareCheckout, runProcess } from '../lib/executor.mjs';
 
 const project = { enabled: true, id: 'editorial', workflowId: 'development', context: 'project-work' };
 const commit = ['-c', 'user.name=Owner', '-c', 'user.email=owner@example.org', 'commit', '-m', 'Update'];
@@ -22,6 +22,26 @@ async function repo(t) {
   await createDemoRepository(source);
   return { root, source, config: { ...project, repositoryPath: source } };
 }
+
+test('a push during checkout prevents a writable Developer session on the old base', async t => {
+  const { root, source, config } = await repo(t);
+  const base = await git(source, 'rev-parse', 'HEAD');
+  const store = new Store(join(root, 'test.sqlite'));
+  const bound = { ...config, release: { enabled: true, baseBranch: 'main' } };
+  const executor = new Executor({ store, dataDir: root, projectFor: () => bound });
+  t.after(() => store.close());
+  let reads = 0;
+  executor.sources = new DevelopmentSources({
+    github: { getBase: async () => ({ sha: ++reads === 1 ? base : 'f'.repeat(40) }) }, git: {},
+  });
+  const { record } = store.create({ projectId: config.id, workflowId: 'development', executor: 'demo',
+    expectedBase: base, title: 'Update greeting', objective: 'Prepare a change.' }, 'base-race-example');
+  await executor.execute(record);
+  const stopped = store.get(record.id);
+  assert.equal(stopped.failureCode, 'source_changed');
+  assert.equal(stopped.evidence, null);
+  assert.equal(await readFile(join(stopped.checkoutPath, 'greeting.mjs'), 'utf8'), await readFile(join(source, 'greeting.mjs'), 'utf8'));
+});
 
 test('GitHub main is fetched only in the isolated checkout and changes invalidate the selected base', async t => {
   const { root, source, config } = await repo(t);

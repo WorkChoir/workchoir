@@ -97,11 +97,39 @@ test('planning grows into actual workers, checks and merge dependencies without 
   second.release.state = 'merged';
   assert.equal(read().progress, '0 of 2 merged');
   second.release.pr.mergeSha = 'merge';
+  assert.equal(read().progress, '0 of 2 merged', 'PR fields alone cannot prove approval');
+  plan.delivery = { verifiedCount: 1, changes: [{ id: second.id, verified: true }, {}] };
   assert.equal(read().progress, '1 of 2 merged');
   assert.equal(read().focus.number, 2);
   assert.equal(read().nodes.find(n => n.number === 1).gates.every(g => g.tone === 'done'), true);
   plan.status = 'delivery_paused';
   assert.equal(read().overall.label, 'Paused');
+});
+
+test('the graph keeps the product goal visible and asks for evidence after all merges', () => {
+  const { state, plan, child, read } = delivery();
+  Object.assign(plan, { implementationGoal: 'Change the public homepage.', objective: 'Prepare a brief.',
+    planApproval: { actionDigest: 'frozen' }, status: 'outcome_review' });
+  for (const index of [0, 1]) state.cases.push({ ...child, id: 'child-' + index, status: 'accepted',
+    deliveryPart: { ...child.deliveryPart, index }, release: { state: 'merged', commitSha: 'head',
+      pr: { number: index + 1, headSha: 'head', mergeSha: 'merge-' + index } } });
+  plan.delivery = { verifiedCount: 2, finalMerge: 'merge-1', changes: [0, 1].map(i => ({ id: 'child-' + i, verified: true })) };
+  assert.equal(read().nodes.find(n => n.key === 'brief').detail, plan.implementationGoal);
+  assert.equal(read().progress, '2 of 2 merged');
+  assert.equal(read().focus.key, 'outcome');
+  assert.equal(read().overall.tone, 'review');
+  Object.assign(plan, { status: 'delivered', outcomeReview: { merge: 'merge-1' } });
+  assert.equal(read().overall.label, 'Verified');
+});
+
+test('an archived root stays reachable from history without hiding an active child', () => {
+  const { state, plan, child, read } = delivery();
+  plan.archive = { archived: true };
+  assert.equal(graphIndex(state).length, 0);
+  assert.equal(read().href, '#case/plan');
+  state.cases.push({ ...child, status: 'queued' });
+  assert.equal(graphIndex(state).length, 1);
+  assert.ok(read().nodes.some(node => node.href === '#case/part'));
 });
 
 test('missing evidence, ambiguous children, unrelated domains and retry cycles cannot imply progress', () => {

@@ -6,6 +6,7 @@ import { validateAgentDraft } from '../lib/agent-policy.mjs';
 import { DomainDirectory, loadDomainConfiguration } from '../lib/domains.mjs';
 import { WorkflowService } from '../lib/domain-workflows.mjs';
 import { EditorialService } from '../lib/editorial.mjs';
+import { DevelopmentSources } from '../lib/development.mjs';
 import { createDemoRepository, Executor, inspectEvidence } from '../lib/executor.mjs';
 import { GitReleaseAdapter } from '../lib/git-release.mjs';
 import { ReleaseManager } from '../lib/release.mjs';
@@ -105,6 +106,7 @@ export async function releaseArticle({ dataDir, domains, journal, cases, workflo
   const editorial = new EditorialService({ journal, cases, domains, workflows, executor,
     readArticle: async () => { throw Object.assign(new Error('Article still unavailable'), { statusCode: 404 }); } });
   const { releases, events, markMerged } = simulatedRelease({ dataDir, cases, executor, projectFor });
+  executor.sources = new DevelopmentSources({ github: releases.github, git: releases.git });
   const originalPath = process.env.PATH;
   try {
     process.env.PATH = await installWriter(dataDir);

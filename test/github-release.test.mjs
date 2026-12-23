@@ -4,7 +4,7 @@ import { GitHubReleaseAdapter } from '../lib/github-release.mjs';
 
 const HEAD = 'a'.repeat(40), BASE = 'b'.repeat(40), MERGE = 'c'.repeat(40);
 const ID = '630b9d5e-3f2a-4f7e-8b0c-2d5f9a8c1e42';
-const input = { repository: 'owner/project', branch: 'codex/home-lab-example', baseBranch: 'main', number: 7, expectedHead: HEAD };
+const input = { repository: 'owner/project', branch: 'codex/home-lab-example', baseBranch: 'main', number: 7, expectedHead: HEAD, expectedBase: BASE };
 const noMore = { hasNextPage: false };
 const graphPr = {
   number: 7, url: 'https://github.com/owner/project/pull/7', state: 'OPEN', merged: false,
@@ -190,6 +190,20 @@ test('branch lookup can reconcile one prior PR but rejects ambiguous history', a
 for (const change of [{ repository: '--host=bad' }, { repository: 'owner/repo?x=y' }, { baseBranch: '../main' }, { branch: 'codex/x.lock' }, { branch: '-main' }, { number: 0 }, { expectedHead: 'main' }]) test(`invalid release identity ${JSON.stringify(change)} cannot invoke gh`, async () => {
   const { adapter, calls } = fixture();
   await assert.rejects(adapter.observe({ ...input, ...change }), error => error.code === 'github_release_input');
+  assert.equal(calls.length, 0);
+});
+
+test('automatic merge checks both the PR base and the live ref immediately before submitting', async () => {
+  for (const drift of [
+    { pr: { baseRefOid: MERGE } },
+    { reply: ({ path }) => path.includes('/git/ref/heads/') ? { value: { ref: 'refs/heads/main', object: { type: 'commit', sha: MERGE } } } : null },
+  ]) {
+    const { adapter, calls } = fixture(drift);
+    await assert.rejects(adapter.merge({ ...input, method: 'squash' }), { code: 'remote_base_changed', observedBase: MERGE });
+    assert.equal(calls.some(call => call.method === 'PUT'), false);
+  }
+  const { adapter, calls } = fixture();
+  await assert.rejects(adapter.merge({ ...input, expectedBase: undefined, method: 'squash' }), { code: 'github_release_input' });
   assert.equal(calls.length, 0);
 });
 

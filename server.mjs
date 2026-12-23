@@ -2,7 +2,7 @@ import { developerModels, developerSelection } from './lib/developer-models.mjs'
 import { library } from './lib/skills.mjs';
 import { Conversations } from './lib/conversations.mjs';
 import { DevelopmentSquads } from './lib/development-squads.mjs';
-import { Delivery, phased, canPlan, pendingQuestion, revisionTarget } from './lib/delivery.mjs';
+import { Delivery, phased, canPlan, pendingQuestion, revisionTarget, needsOutcomeReview, deliveryProgress } from './lib/delivery.mjs';
 import { DevelopmentSources, outcome, recoverCase, recoveryOptions } from './lib/development.mjs';
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { extname, join, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { PersistentWork } from './lib/persistence.mjs';
-import { workspaceIndex, workThread, summary } from './lib/work-threads.mjs';
+import { workspaceIndex, workThread, activityIndex, fileActivity } from './lib/work-threads.mjs';
 import { Store, AppError, digest } from './lib/store.mjs';
 import { Executor, canRecheck, createDemoRepository, available, runProcess, processEnv, inspectEvidence } from './lib/executor.mjs';
 import { GitReleaseAdapter } from './lib/git-release.mjs';
@@ -67,17 +67,42 @@ function uiFiles(assets = new Map()) {
 
 function safeCase(record, store, capacity, compact = false) {
   const { sourceRepository, reviewGitPath, contextPath, ...publicRecord } = record;
+  const links = store.links(record.id);
+  if (links.historyConflict) {
+    // Never return a malformed link to a different Domain.
+    delete publicRecord.recoveryOf;
+    delete publicRecord.revisesChange;
+    delete publicRecord.briefFrom;
+    delete publicRecord.deliveryPart;
+  }
+  if (record.deliveryPart && !links.historyConflict && !links.continuedBy && record.release?.state === 'merged') {
+    const plan = store.get(record.deliveryPart.parentId);
+    publicRecord.mergeEvidence = deliveryProgress(plan, store).changes.find(change => change.id === record.id);
+  }
+  if (record.deliveryMode === 'phased') {
+    const progress = deliveryProgress(record, store);
+    publicRecord.delivery = progress;
+    if (needsOutcomeReview(record)) {
+      publicRecord.status = 'outcome_review';
+      if (progress.finalMerge) publicRecord.finalMerge = progress.finalMerge;
+      else publicRecord.error = progress.reason;
+    }
+  }
   const question = pendingQuestion(record);
   if (question) Object.assign(publicRecord, { status: 'waiting_answer', question, error: null, failureCode: null, stage: 1 });
   if (publicRecord.release) {
     const { directory, ...release } = publicRecord.release;
     publicRecord.release = release;
-    if (canRetryPublication(record)) publicRecord.canRetryPublication = true;
+    if (!links.historyConflict && !links.continuedBy && canRetryPublication(record)) publicRecord.canRetryPublication = true;
   }
   if (record.status === 'queued') publicRecord.queue = capacity.queueInfo(record);
-  const subsequent = store.successor(record.id);
-  if (compact) return summary({ ...publicRecord, continuedBy: subsequent?.id, canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), revisionTarget: revisionTarget(record, store) });
-  return { ...publicRecord, ...(subsequent ? { continuedBy: subsequent.id } : { canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record), canPlan: canPlan(record), revisionTarget: revisionTarget(record, store) }), events: store.events(record.id) };
+  Object.assign(publicRecord, links);
+  if (!links.historyConflict && !links.continuedBy) {
+    Object.assign(publicRecord, { canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record),
+      canPlan: canPlan(record), revisionTarget: revisionTarget(record, store) });
+  }
+  if (!compact) publicRecord.events = store.events(record.id);
+  return publicRecord;
 }
 // The list may still show a running worker when its Case is ready for review.
 // Read both revisions together and send only the fields needed to request a revision.
@@ -290,12 +315,12 @@ export async function createWorkChoir(options = {}) {
       !c.article && !c.preparationMode?.includes('reapply') && (c.designSource?.rounds ?? 0) < 2 &&
       development.teams().some(team => team.domainId === c.projectId && team.repositoryBindingId === c.repositoryBindingId);
     await releases.recover();
-    const bootstrap = compact => ({ ...domainAPI.snapshot(), workflowEngine,
+    const bootstrap = compact => activityIndex({ ...domainAPI.snapshot(), workflowEngine,
       agentSkills: [...library, ...platformStore.list('skills')].map(({ id, name, agentId, domainId }) => ({ id, name, agentId, domainId })),
       developmentSquads: development.teams(), designRoutes: platformStore.list('designRoutes'), designRequests: platformStore.list('designRequests'), projects: domains.list().map(safeDomain),
       domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples,
       cases: store.list().map(item => safeCase(item, store, capacity, compact)), mode: demo ? 'demo' : 'private',
-      capabilities, limitations, contextLimits, workers: capacity.snapshot() });
+      capabilities, limitations, contextLimits, workers: { ...capacity.snapshot(), queuedQuestions: conversations.waiting() } }, platformStore, compact);
     const readIndex = workspaceIndex(store, platformStore, workflowEngine, () => {
       const index = bootstrap(true);
       for (const run of index.workflowRuns) {
@@ -334,6 +359,13 @@ export async function createWorkChoir(options = {}) {
         if (request.method === 'GET' && pathname === '/api/session') { json(response, 200, { token: sessionToken }); return; }
         if (!pathname.startsWith('/api/')) throw new AppError(404, 'not_found', 'Route not found.');
         verifyRequest(request, true);
+        const activity = pathname.match(/^\/api\/activity\/(run|case)\/([^/]+)\/(archive|restore)$/);
+        if (request.method === 'POST' && activity) {
+          const [, kind, rawId, action] = activity;
+          const archive = fileActivity(store, platformStore, kind, decodeURIComponent(rawId), action, await body(request));
+          json(response, 200, { archive });
+          return;
+        }
         if (await handleStarterTeams(request, pathname, { body, json, response, domainAPI })) return;
         if (pathname === '/api/team') {
           if (request.method === 'GET') return json(response, 200, teamTools.view());
@@ -345,11 +377,13 @@ export async function createWorkChoir(options = {}) {
         }
         if (request.method === 'POST' && pathname === '/api/capacity/check-guide') {
           const { caseId, revision, slotId } = await body(request);
-          if (typeof caseId !== 'string' || !Number.isInteger(revision) || store.get(caseId).status !== 'queued') {
-            throw new AppError(409, 'queue_changed', 'The queue changed. Refresh the Case.');
+          const queued = typeof caseId === 'string' && store.get(caseId);
+          if (!Number.isInteger(revision) || (caseId === undefined ? !['global', 'parallel'].includes(slotId)
+            : queued?.status !== 'queued' || capacity.queueInfo(queued).slotId !== (slotId ?? 'global'))) {
+            throw new AppError(409, 'queue_changed', 'The queue changed. Refresh before checking this worker.');
           }
           if (!await capacity.checkGuide(domainAPI.runtime, revision, slotId)) {
-            throw new AppError(409, 'worker_unconfirmed', 'Docker could not confirm that the worker sandbox is absent. Check the local Docker connection and worker status. The queue is still paused.');
+            throw new AppError(409, 'worker_unconfirmed', 'Docker could not confirm worker shutdown. Check the local Docker connection and worker status. The queue is still paused.');
           }
           json(response, 200, { released: true }); return;
         }
@@ -460,7 +494,11 @@ export async function createWorkChoir(options = {}) {
           executor.drain();
           json(response, 200, receipt); return;
         }
-        if (request.method === 'GET' && pathname === '/api/cases') { json(response, 200, { cases: store.list().map(item => safeCase(item, store, capacity)) }); return; }
+        if (request.method === 'GET' && pathname === '/api/cases') {
+          const cases = store.list().map(item => safeCase(item, store, capacity));
+          activityIndex({ cases, workflowRuns: [] }, platformStore);
+          json(response, 200, { cases }); return;
+        }
         const issueMatch = pathname.match(/^\/api\/(?:projects|domains)\/([a-z0-9-]+)\/issues$/);
         if (request.method === 'GET' && issueMatch) {
           const project = domains.repository(issueMatch[1], url.searchParams.get('repositoryBindingId') || undefined, { legacy: pathname.startsWith('/api/projects/') });
@@ -518,6 +556,7 @@ export async function createWorkChoir(options = {}) {
         const releaseMatch = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/release(?:\/(observe|pause|resume|inspect|sync|check-retry|retry))?$/);
         if (request.method === 'POST' && releaseMatch) {
           const [, id, action] = releaseMatch; const input = await body(request);
+          if (action !== 'pause') store.assertCurrent(id);
           if (!Number.isInteger(input.expectedRevision)) throw new AppError(400, 'revision_required', 'The current revision is required.');
           if (action === 'check-retry') {
             json(response, 200, { inspection: await releases.checkRetry(id, input) }); return;
@@ -542,7 +581,12 @@ export async function createWorkChoir(options = {}) {
         const match = pathname.match(/^\/api\/cases\/([a-f0-9-]+)(?:\/(review|recheck|cancel|patch|apply))?$/);
         if (match) {
           const [, id, action] = match;
-          if (request.method === 'GET' && !action) { json(response, 200, caseDetail(id, store, capacity)); return; }
+          if (request.method === 'GET' && !action) {
+            const detail = caseDetail(id, store, capacity);
+            activityIndex({ cases: [detail], workflowRuns: [] }, platformStore);
+            json(response, 200, detail);
+            return;
+          }
           if (request.method === 'GET' && action === 'patch') {
             const record = store.get(id);
             if (!record.evidence) throw new AppError(409, 'no_evidence', 'No review snapshot is available.');
@@ -576,6 +620,7 @@ export async function createWorkChoir(options = {}) {
     releases.startLoop();
     editorial.start();
     await discoverAll();
+    await capacity.checkWorkers(domainAPI.runtime);
     conversations.recover();
     const conversationTimer = setInterval(answerWaitingQuestions, 1500);
     conversationTimer.unref();
@@ -583,10 +628,7 @@ export async function createWorkChoir(options = {}) {
     guideTimer = setInterval(() => {
       if (closing || checkingGuide) return;
       checkingGuide = discoverAll().then(async () => {
-        if (executor.queue.length) {
-          const info = capacity.queueInfo();
-          if (info.canCheck) await capacity.checkGuide(domainAPI.runtime, info.revision, info.slotId);
-        }
+        await capacity.checkWorkers(domainAPI.runtime);
         await guide.tick();
       }).then(maintain).catch(() => {
         console.error('Guide refresh interrupted. Inspect source status and retry the refresh.');

@@ -49,6 +49,21 @@ test('designer handoff produces a separately reviewable Developer patch without 
   assert.equal(store.list().length, 1);
   await assert.rejects(prepare(args), { code: 'code_attempt_exists' }); assert.equal(executions, 1);
   await assert.rejects(prepare({ ...args, agent: { ...args.agent, roleTemplateId: 'designer', capabilities: ['context.read', 'artifact.write'] } }), { code: 'capability_denied', executionStopped: true });
+  await t.test('a changed GitHub base stops the handoff before the Developer can write', async () => {
+    const live = { ...repository, release: { enabled: true, baseBranch: 'main' } };
+    const prepareLive = createCodePreparer({ store, dataDir, domains: { repository: () => live }, runtime,
+      sources: {
+        prepare: async () => ({ base: record.baseCommit, origin: 'github', local: record.baseCommit }),
+        verify: async (project, copy) => {
+          assert.equal(project, live);
+          assert.equal(copy.baseCommit, record.baseCommit);
+          throw Object.assign(new Error('GitHub main advanced.'), { code: 'source_changed' });
+        },
+      },
+    });
+    await assert.rejects(prepareLive({ ...args, attempt: { id: 'moved-base' } }), { code: 'source_changed', executionStopped: true });
+    assert.equal(executions, 1);
+  });
   attack = 'question';
   const incomplete = join(dataDir, 'incomplete');
   await mkdir(incomplete);

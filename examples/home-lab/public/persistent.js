@@ -84,7 +84,7 @@ export function goalsView(ui) {
 
 export function workersPage(ui) {
   const { el, state, button, heading, tag, projectFor, simpleSetup, setupField, api, relativeTime } = ui;
-  const { reservations, effectiveLimit, policy } = state.workers;
+  const { reservations, effectiveLimit, policy, queuedQuestions = [] } = state.workers;
   const pending = state.cases.filter(c => !c.continuedBy && c.status === 'queued');
   const waiting = state.workflowRuns.filter(r => r.status === 'queued');
   function edit() {
@@ -116,7 +116,15 @@ export function workersPage(ui) {
       tag(uncertain ? 'Stop unconfirmed' : item.stopRequestedAt ? 'Stopping' : overdue ? 'Past deadline' : 'Running', uncertain || item.stopRequestedAt || overdue ? '' : 'green')),
       c ? link('case', c.id, c.title) : run ? link('run', run.id, run.definition.name) : el('strong', {}, item.kind || 'Worker'),
       el('p', {}, 'Reserved ' + (date(item.startedAt) || 'before restart') + ' · Deadline ' + (date(item.deadline) || 'unknown')),
-      uncertain && el('p', {}, 'Verify termination before reuse. A timeout cannot release this reservation.'));
+      uncertain && el('p', {}, item.reason || 'Verify termination before reuse. A timeout cannot release this reservation.'),
+      item.canCheck && button('Check worker', async event => {
+        const check = event.currentTarget;
+        check.disabled = true;
+        try {
+          await api('/api/capacity/check-guide', { method:'POST', body:JSON.stringify({ slotId:item.id, revision:item.revision }) });
+          ui.toast('Worker check passed. The reservation was released.');
+        } catch (error) { check.disabled = false; ui.toast(error.message, true); }
+      }, 'secondary compact'));
   };
   return el('div', { class:'page persistent-stack' }, heading('SHARED CAPACITY', 'Workers',
     'Up to one worker per Domain. Waiting for review or CI uses no model slot.', button('Edit limits', edit, 'primary')),
@@ -125,7 +133,10 @@ export function workersPage(ui) {
         ' · ' + reservations.filter(r => r.status === 'reconciliation_required').length + ' unconfirmed'),
       reservations.some(s => s.status === 'claimed' && !s.stopRequestedAt) && button('Stop model workers', stop, 'secondary compact')),
     reservations.map(slot), el('h2', {}, 'Waiting for a worker'),
-    !pending.length && !waiting.length && el('p', {}, 'The queue is empty.'),
+    !pending.length && !waiting.length && !queuedQuestions.length && el('p', {}, 'The queue is empty.'),
+    queuedQuestions.map(q => el('div', { class:'panel hub-card' },
+      link('ask/' + encodeURIComponent(q.domainId), q.id, title(q.domainId) + ' · Queued question'),
+      el('p', {}, 'Queued ' + relativeTime(q.updatedAt) + ' · ' + q.message))),
     pending.map(c => el('div', { class:'panel hub-card' }, link('case', c.id, title(c.domainId || c.projectId) + ' · ' + c.title),
       el('p', {}, 'Queued ' + relativeTime(c.createdAt) + ' · ' + (c.queue?.message || 'Awaiting admission.')))),
     waiting.map(r => el('div', { class:'panel hub-card' }, link('run', r.id, title(r.domainId) + ' · ' + r.definition.name),
@@ -160,19 +171,10 @@ export function threadPage(ui, id) {
   }
   function draw(data) {
     if (!page.isConnected) return;
-    const current = data.records.find(r => r.id === data.currentId);
-    const past = data.records.filter(r => r.superseded);
-    const open = data.records.filter(r => !r.superseded);
-    const next = open.find(r => r.parentId && r.release !== 'merged') || current;
-    const completed = past.filter(r => r.release === 'merged');
-    const active = state.cases.find(c => c.id === next.id);
-    const owner = next.question || ['design_review','review_ready','failed','rework','interrupted','delivery_paused'].includes(next.status) ||
-      next.release === 'blocked' ? 'Owner' : next.release && next.release !== 'merged' ? 'GitHub' : 'WorkChoir';
-    const action = next.question ? 'Answer the worker' : next.status === 'design_review' ? 'Review design' :
-      next.status === 'review_ready' ? 'Review change' : next.status === 'failed' ? 'Inspect failure' : 'Open current work';
     const item = r => el('li', { class:'thread-step' },
       row(link('case',r.id,(r.change == null ? '' : 'Change ' + (r.change + 1) + ' · ') + r.title),
-        tag((r.release || r.status).replaceAll('_',' '), r.release === 'merged' ? 'green' : ''), r.pr && el('strong',{},'PR #' + r.pr)),
+        tag(r.release === 'merged' && r.verified === false ? 'Merge unverified' : (r.release || r.status).replaceAll('_',' '),
+          r.release === 'merged' && r.verified !== false ? 'green' : ''), r.pr && el('strong',{},'PR #' + r.pr)),
       r.feedback && el('p',{},'Owner · ' + r.feedback), r.question && el('p',{},'Worker · ' + r.question),
       r.decision && el('p',{},'Decision · ' + r.decision), el('small',{},date(r.updatedAt)));
     const timeline = el('ol',{class:'thread-list'});
@@ -186,6 +188,25 @@ export function threadPage(ui, id) {
       more.hidden=!slice.next; more.dataset.next=slice.next;
     }
     append(data);
+    if (data.historyConflict) {
+      page.replaceChildren(
+        heading(projectFor(data.domainId)?.name || 'CASE', 'Work thread', data.objective),
+        card(el('h2',{},'Conflicting work history'),
+          el('p',{},'The current attempt is unclear. Inspect the records below before continuing.'),
+          el('ol',{class:'thread-list'},data.records.map(item))),
+        card(el('h2',{},'Activity'),timeline,more));
+      return;
+    }
+    const current = data.records.find(r => r.id === data.currentId);
+    const past = data.records.filter(r => r.superseded);
+    const open = data.records.filter(r => !r.superseded);
+    const next = data.deliveryReason ? current : open.find(r => r.parentId && !r.verified) || current;
+    const completed = past.filter(r => r.verified);
+    const active = state.cases.find(c => c.id === next.id);
+    const owner = data.deliveryReason || next.question || ['design_review','outcome_review','review_ready','failed','rework','interrupted','delivery_paused'].includes(next.status) ||
+      next.release === 'blocked' ? 'Owner' : next.release && next.release !== 'merged' ? 'GitHub' : 'WorkChoir';
+    const action = data.deliveryReason ? 'Inspect plan' : next.question ? 'Answer the worker' : next.status === 'outcome_review' ? 'Verify outcome' : next.status === 'design_review' ? 'Review design' :
+      next.status === 'review_ready' ? 'Review change' : next.status === 'failed' ? 'Inspect failure' : 'Open current work';
     page.replaceChildren(
       heading(projectFor(data.domainId)?.name || 'CASE', 'Work thread', data.objective,
         button('Propose a lesson',()=>lesson(data))),
@@ -194,8 +215,8 @@ export function threadPage(ui, id) {
       card(el('div',{class:'eyebrow'},'CURRENT DIRECTION'),el('h2',{},data.direction),
         row(tag((next.release||next.status).replaceAll('_',' ')),link('case',next.id,action)),
         el('p',{}, 'Revision ' + next.revision + ' · Updated ' + date(next.updatedAt) + ' · ' + owner),
-        data.changeCount != null && el('p',{}, open.filter(r => r.parentId && r.release === 'merged').length +
-          ' of ' + data.changeCount + ' changes merged in this plan'),
+        data.changeCount != null && el('p',{}, data.verifiedCount + ' of ' + data.changeCount + ' merges verified in this plan'),
+        data.deliveryReason && el('p',{}, data.deliveryReason),
         (next.question || active?.queue?.message || active?.release?.reason || active?.error) &&
           el('p',{},next.question || active?.queue?.message || active?.release?.reason || active?.error),
         id !== next.id && link('case',id,'Return to original record')),

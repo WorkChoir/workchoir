@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 · From a question to a verified outcome
+
+- Ask a Domain advisor or specialist, combine Skills, review a one-time plan or save a reusable Workflow. Try the [library example](examples/first-platform/README.md) without a provider account.
+- Track only consecutive verified merges. Each new preparation checks fresh main. Review the observed outcome after the last merge or plan what is missing. Incomplete historical evidence can seed a separate read-only plan without carrying over approvals.
+- Keep unsent questions queued and cancellable across restarts. Inspect uncertain reservations in Workers. Calls that may have started require explicit Retry.
+- Archive an inactive revision without deciding a pending review. Conflicting continuations stay visible and pause affected actions. A foreign link cannot retire another Domain’s work.
+- Compare reports on one Backlog card and choose which source supplies disputed Evidence. A linked Case controls its column.
 
 - Preview and install Software product and Editorial teams, including a Product Manager, draft Skills and owner-reviewed workflows. Ask a specialist or route a reviewed design to Developer planning.
 - Connect GitHub Issues, GitHub Projects, Jira Cloud or committed Markdown to a Domain backlog. Preview and opt in to read-only refresh. The board distinguishes external progress from local Cases.
@@ -9,7 +15,7 @@
 
 ### Upgrade and rollback
 
-Stop the host after active work settles and back up the state directory, artifacts and private configuration together. Existing workspaces require no automatic import or permissions migration. New connection settings are optional. Starter teams, grants, conversations, source mirrors and refresh choices use new journal records. For rollback, stop new schedules and workers, preserve the current state, then restore the earlier revision, dependencies and matching backup. Do not replay old commands against a newer external state.
+Stop the host after active work settles and back up the state directory, artifacts and private configuration together. Existing workspaces require no automatic import or permissions migration. New connection settings are optional. Starter teams, grants, conversations, source mirrors and refresh choices use new journal records. Existing tutorial workspaces receive a starter conversation on next launch. Earlier phased plans can return to outcome review. A reservation without proof of shutdown stays held. For rollback, stop new schedules and workers, preserve the current state, then restore the earlier revision, dependencies and matching backup. Do not replay old commands against a newer external state.
 
 ## 0.2.0 · Persistent work and reviewed delivery
 

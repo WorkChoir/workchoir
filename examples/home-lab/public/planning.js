@@ -1,4 +1,4 @@
-import { syncSources, connections, externalRows, externalBadges, externalCard, laneFor, renderBoard } from './backlog.js';
+import { syncSources, connections, backlogCards, externalBadges, externalCard, renderBoard } from './backlog.js';
 import { pathDiagram } from './lifecycle.js';
 
 const ideaTarget = idea => ({ ideaId: idea.id, expectedRevision: idea.revision });
@@ -192,7 +192,7 @@ function ideaSources(c, idea, nested = false) {
 function progressForm(c, outcome, spec, stage, action, label, deliverable) {
   const { state, form, field, control, select, domain } = c;
   const note = control('textarea', '', { required: ['wait', 'rework', 'skip'].includes(action), maxlength: 4000 });
-  const cases = state.cases.filter(a => (a.domainId || a.projectId) === domain.id && a.workflowId === 'development' && !a.deliveryMode && !a.continuedBy);
+  const cases = state.cases.filter(a => (a.domainId || a.projectId) === domain.id && a.workflowId === 'development' && !a.deliveryMode && !a.continuedBy && !a.historyConflict);
   const records = [...cases.filter(a => action === 'link' || a.status === 'accepted').map(a => ['case:' + a.id, 'Developer · ' + a.title]),
     ...state.workflowRuns.filter(r => r.domainId === domain.id && r.status === 'accepted').map(r => ['run:' + r.id, 'Run · ' + (r.name || r.id)])];
   const refs = select(action === 'link' ? records.filter(([id]) => id.startsWith('case:')) : [['', 'Owner observation'], ...records], '', { required: action === 'link' });
@@ -280,7 +280,9 @@ export function backlogView(c) {
   const filter = select([['', 'All work'], ['external','External only'], ['open','Open ideas'], ['selected','Active cases'], ['deferred','Deferred'], ['completed','Completed'], ['dismissed','Dismissed']], '', { 'aria-label': 'Filter by disposition' });
   const query = c.control('search', '', { placeholder: 'Find an idea or subject', 'aria-label': 'Search backlog' });
   const list = el('div', { class: 'hub-stack' });
-  const external = externalRows(c.backlog.sources);
+  const cards = backlogCards(c.backlog);
+  const local = new Map(ideas.map(idea => [idea.id, idea]));
+  const externalCount = cards.filter(entry => !entry.ideaId).length;
   const layout = select([['board', 'Board'], ['list', 'List']], 'board', { 'aria-label': 'Backlog view' });
   const runs = c.state.workflowRuns.filter(run => run.domainId === domain.id && ['accepted','waiting_review'].includes(run.status)
     && run.results.some(r => r.output?.topics?.length));
@@ -289,9 +291,18 @@ export function backlogView(c) {
     const rows = [];
     const matches = values => values.join(' ').toLowerCase().includes(query.value.toLowerCase());
     const details = items => items.flatMap(item => [item.title, item.reference, item.source.name, item.status]);
-    for (const idea of ideas) {
-      const linked = external.filter(items => items[0].ideaId === idea.id).flat();
-      const outcome = outcomes.find(o => o.id === idea.outcomeId);
+    const asList = layout.value === 'list';
+    for (const entry of cards) {
+      const linked = entry.tickets.flatMap(ticket => ticket.items);
+      const { lane } = entry;
+      if (!entry.ideaId) {
+        if (!squad.value && (!filter.value || filter.value === 'external') && matches(details(linked))) {
+          rows.push({ lane, node: externalCard(c, entry, asList) });
+        }
+        continue;
+      }
+      const idea = local.get(entry.ideaId);
+      const outcome = outcomes.find(o => o.id === idea.outcomeId && o.ideaId === idea.id);
       const spec = outcome?.definition ?? c.lifecycles.find(l => l.id === idea.lifecycleId)?.activeDefinition;
       if ((squad.value && idea.squadId !== squad.value && !spec?.stages.some(s => s.squadId === squad.value)) ||
         (filter.value && filter.value !== idea.status) || !matches([idea.title, idea.description, idea.subject, idea.issue, ...details(linked)]) ||
@@ -299,12 +310,11 @@ export function backlogView(c) {
       const next = outcome?.stages.filter(s => ['active','blocked','choice','review'].includes(s.status))
         .map(s => spec.stages.find(d => d.id === s.id)?.name + ' · ' + c.labelFor(s.status)).join(' / ');
       const group = squads.find(s => s.id === idea.squadId)?.name;
-      const lane = laneFor(idea, outcome, linked);
       rows.push({ lane, node: el('article', { class: 'panel idea-row' },
         el('div', { class: 'idea-rank', title: 'Priority' }, idea.priority ? '#' + idea.priority : '—'),
         el('div', { class: 'idea-copy' }, c.row(badge(idea.status), text([group, spec?.name, idea.subject, idea.issue].filter(Boolean).join(' · '))),
           el('h3', {}, outcome ? link(href(c, outcome.id), idea.title) : idea.title),
-          externalBadges(c, linked, lane),
+          externalBadges(c, entry, asList),
           (next || idea.suggestion) && text(next || idea.suggestion),
           el('details', {}, el('summary', {}, 'Evidence and history'), ideaSources(c, idea))),
         c.row(!['completed','dismissed'].includes(idea.status) && actions('Manage', () => ideaEditor(c, idea)),
@@ -312,19 +322,13 @@ export function backlogView(c) {
           outcome ? link(href(c, outcome.id), 'Open case →') : idea.status === 'open' && (activeFlows(c).length ?
             actions('Select lifecycle', () => start(c, idea), 'primary compact') : link('#lifecycles/' + domain.id, 'Create a lifecycle →')))) });
     }
-    if (!squad.value && (!filter.value || filter.value === 'external')) {
-      for (const items of external) {
-        if (items[0].ideaId || !matches(details(items))) continue;
-        rows.push({ lane: items[0].lane, node: externalCard(c, items) });
-      }
-    }
     if (rows.length && layout.value === 'board') return list.replaceChildren(renderBoard(c, rows));
-    list.replaceChildren(...(rows.length ? rows.map(item => item.node) : [card(c.empty(ideas.length || external.length ? 'No matching work' : 'What could improve this Domain?',
-      ideas.length || external.length ? 'Try another Squad, status or search term.' : 'Capture an idea now, then decide when to start it. You can also save a finding from the Domain guide.'))]));
+    list.replaceChildren(...(rows.length ? rows.map(item => item.node) : [card(c.empty(cards.length ? 'No matching work' : 'What could improve this Domain?',
+      cards.length ? 'Try another Squad, status or search term.' : 'Capture an idea now, then decide when to start it. You can also save a finding from the Domain guide.'))]));
   }
   render();
   layout.onchange = squad.onchange = filter.onchange = query.oninput = render;
-  return el('div', {}, section('Backlog', open + ' open ideas · ' + outcomes.filter(o => o.status === 'active').length + ' active cases · ' + external.filter(items => !items[0].ideaId).length + ' external only',
+  return el('div', {}, section('Backlog', open + ' open ideas · ' + outcomes.filter(o => o.status === 'active').length + ' active cases · ' + externalCount + ' external only',
     domain.enabled && actions('Sync sources', () => syncSources(c)),
     domain.enabled && domain.mode !== 'demo' && c.repositoryList.length > 0 && actions('Link Markdown ticket', () => attachDocument(c)),
     domain.enabled && c.repositoryList.some(r => domain.mode === 'demo' || r.githubRepository) && actions('Link issue or PR', () => attachTicket(c)),

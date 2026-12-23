@@ -43,7 +43,8 @@ export function deliveryView(c, ui) {
   const link = (id, label) => el('a', { class: 'continuation-link', href: '#case/' + id }, label, el('span', { 'aria-hidden': 'true' }, ' →'));
   const files = paths => el('div', { class: 'scope-paths' }, paths.map(path => el('code', {}, path)));
   const panel = (...children) => el('section', { class: 'panel delivery-section' }, ...children);
-  const related = state.cases.find(item => item.briefFrom === c.id);
+  const related = state.cases.find(item => item.briefFrom === c.id && !item.historyConflict &&
+    (item.domainId ?? item.projectId) === (c.domainId ?? c.projectId));
   const heading = title => el('h2', {}, title);
   const reviewText = (label, text) => el('p', { class: 'result-text', ...(text.length > 3000
     ? { class: 'result-text long-plan-text', role: 'region', 'aria-label': label, tabindex: 0 } : {}) }, text);
@@ -56,8 +57,31 @@ export function deliveryView(c, ui) {
   const workerNotice = () => el('p', { class: 'inline-note', role: 'alert' },
     'Home Lab could not run Codex. Check codex --version in the server terminal, restart Home Lab and reload this Case. Your work is saved.');
   const error = el('div', { role: 'alert' });
+  const fresh = c.delivery?.canStartFresh;
+  const reviewing = c.status === 'outcome_review' && !fresh;
+  function verifyOutcome(merge) {
+    const { dialog, content } = setupShell('Verify outcome', 'Check the working result at ' + merge.slice(0, 8) +
+      '. Home Lab records your evidence here. It does not check the deployment for you.');
+    const observed = el('textarea', { rows: 4, maxlength: 2000, required: true, placeholder: 'What did you try and what happened?' });
+    const evidence = el('textarea', { rows: 2, maxlength: 2000, required: true, placeholder: 'Page URL, test report or artifact reference' });
+    const issue = el('div', { role: 'alert' });
+    const save = button('Confirm outcome', async () => {
+      if (!observed.value.trim() || !evidence.value.trim()) {
+        issue.textContent = 'Enter both the observed behavior and its evidence.';
+        return;
+      }
+      save.disabled = true;
+      try {
+        await workspaceAction('/api/cases/' + c.id + '/delivery', { action: 'verify', expectedRevision: c.revision,
+          actionDigest: c.planDigest, merge, observed: observed.value.trim(), evidence: evidence.value.trim() });
+        dialog.close();
+      } catch (err) { issue.replaceChildren(errorPanel(err)); save.disabled = false; }
+    }, 'primary');
+    content.append(reviewText('Implementation goal', c.implementationGoal || c.objective),
+      ui.setupField('Observed behavior', observed), ui.setupField('Evidence', evidence), issue, save);
+  }
   async function planFromBrief() {
-    const { dialog, content } = setupShell(retryResearch ? 'Retry research' : root ? 'Revise the design' : 'Plan implementation from this brief',
+    const { dialog, content } = setupShell(fresh ? 'Plan again from current main' : reviewing ? 'Plan missing work' : retryResearch ? 'Retry research' : root ? 'Revise the design' : 'Plan implementation from this brief',
       'Reuse the original objective, issue and attached files. Research and design use two read-only sessions. Implementation waits for you.');
     content.replaceChildren(el('p', { role: 'status' }, 'Checking GitHub main…'));
     let info;
@@ -66,15 +90,20 @@ export function deliveryView(c, ui) {
     if (!content.isConnected || !dialog.open) return;
     const note = el('textarea', { rows: 4, maxlength: 2000, id: 'plan-feedback', placeholder: 'What should the implementation deliver? What should the design change?' });
     const settings = ui.developerControls(c.developerModel);
-    const goal = el('textarea', { rows: 3, maxlength: 2000, placeholder: 'Describe the change people should see or use.' });
+    const goal = el('textarea', { rows: 3, maxlength: 2000, required: reviewing, placeholder: 'Describe the change people should see or use.' });
     goal.value = c.implementationGoal || '';
-    note.value = c.feedback || '';
+    note.value = reviewing ? '' : c.feedback || '';
     const issue = el('div', { role: 'alert' });
     const start = button('Start research and design', async () => {
+      if (reviewing && !goal.value.trim()) {
+        issue.textContent = 'Describe what still needs to change.';
+        goal.focus();
+        return;
+      }
       start.disabled = true;
       try {
         const response = await workspaceAction('/api/cases/' + c.id + '/plan',
-          { expectedRevision: c.revision, expectedBase: info.base, note: note.value.trim(),
+          { expectedRevision: c.revision, expectedBase: info.base, ...(fresh && { fresh: true }), note: note.value.trim() || (reviewing ? goal.value.trim() : ''),
             developerModel: settings.value(), ...(goal.value.trim() && { implementationGoal: goal.value.trim() }) });
         dialog.close();
         navigate('case', response.case.id);
@@ -86,6 +115,7 @@ export function deliveryView(c, ui) {
       settings.box,
       el('details', {}, el('summary', {}, 'Original brief'), el('p', { class: 'result-text' }, c.objective)), files(c.contextBundle?.files.map(item => item.path) || []),
       el('div', { class: 'form-field' }, el('label', { for: note.id }, 'Direction for the plan'), note),
+      fresh && el('p', {}, 'This creates an independent plan with a new design review. No approvals carry over.'),
       el('p', {}, 'The original work stays in history. Live sessions use your provider quota. No patch will be applied or published.'), issue, start);
   }
   if (c.deliveryPart) {
@@ -116,10 +146,13 @@ export function deliveryView(c, ui) {
         ready ? 'Open current plan' : latest ? 'Open latest attempt' : 'Open the next attempt'),
       c.error && el('details', {}, el('summary', {}, 'Why this attempt stopped'), el('p', {}, c.error)));
   }
-  const children = state.cases.filter(item => item.deliveryPart?.parentId === c.id && (!item.continuedBy || item.continuedBy === c.continuedBy));
+  const children = state.cases.filter(item => item.deliveryPart?.parentId === c.id &&
+    (item.domainId ?? item.projectId) === (c.domainId ?? c.projectId) && (!item.continuedBy || item.continuedBy === c.continuedBy));
   const openChange = children.find(item => item.id === c.revisionTarget?.changeId && item.revision === c.revisionTarget.changeRevision);
-  const merged = children.filter(item => item.release?.state === 'merged').length;
+  const merged = c.delivery?.verifiedCount ?? 0;
   const count = c.design?.changes.length || 0;
+  const lastChange = c.delivery?.finalMerge && children.find(child => child.id === c.delivery.changes.at(-1)?.id);
+  const merge = c.finalMerge;
   const actions = el('fieldset', { class: 'continuation-actions delivery-actions', 'aria-label': 'Delivery actions', disabled: Boolean(state.connection) });
   const control = (label, action, style) => button(label, async () => {
     for (const b of actions.querySelectorAll('button')) b.disabled = true;
@@ -136,26 +169,37 @@ export function deliveryView(c, ui) {
     if (busy) actions.append(button('Cancel preparation', () => cancelCase(c)));
     else if (c.status === 'design_review') actions.append(control('Approve plan and prepare first change', 'approve', 'primary'), button('Request revised design', planFromBrief));
     else if (c.status === 'implementing') actions.append(control('Pause after current change', 'pause'));
-    else if (c.status === 'delivery_paused') actions.append(control('Resume preparations', 'resume', 'primary'));
-    else if (c.canPlan) actions.append(button(retryResearch ? 'Retry research' : 'Prepare a revised design', planFromBrief, 'primary'));
+    else if (fresh && !unavailable) actions.append(button('Plan again from current main', planFromBrief, 'primary'));
+    else if (c.delivery?.freshPlanId) actions.append(link(c.delivery.freshPlanId, 'Open independent plan'));
+    else if (!c.delivery?.reason && c.status === 'delivery_paused') actions.append(control('Resume preparations', 'resume', 'primary'));
+    else if (reviewing) {
+      if (merge) actions.append(button('Verify outcome', () => verifyOutcome(merge), 'primary'));
+      if (merge && c.canPlan && !unavailable) actions.append(button('Plan missing work', planFromBrief, 'secondary'));
+    }
+    else if (c.canPlan && !c.delivery?.reason) actions.append(button(retryResearch ? 'Retry research' : 'Prepare a revised design', planFromBrief, 'primary'));
   }
-  const missingWorker = unavailable && !c.continuedBy && !busy && (c.canPlan || ['design_review', 'delivery_paused'].includes(c.status));
-  if (missingWorker) for (const b of actions.querySelectorAll('button')) b.disabled = true;
-  const message = c.status === 'delivered'
-    ? 'All planned changes merged into main. Verify deployment separately.'
+  const missingWorker = unavailable && !c.continuedBy && !busy && (fresh || c.canPlan || ['design_review', 'delivery_paused'].includes(c.status));
+  if (missingWorker && !reviewing) for (const b of actions.querySelectorAll('button')) b.disabled = true;
+  const message = c.delivery?.reason ? 'Progress held. ' + c.delivery.reason
+    : reviewing
+    ? 'All planned PRs merged. Check the finished behavior against your goal. Record evidence if it works, or plan what is still missing.'
+    : c.status === 'delivered'
+    ? 'All planned changes merged into GitHub main. Your local checkout and deployment update separately.'
     : retryResearch ? 'Research stopped before design. Retry with the original brief and attachments. Implementation waits for your approval.'
     : c.status === 'failed' && c.research && !c.design ? 'Research finished, but design stopped. A revised plan starts with fresh research. Implementation has not started.'
     : c.status === 'delivery_paused' ? 'Future preparations are paused. Current changes and PRs have their own controls.'
       : c.planApproval ? 'Review each patch and authorize its PR separately. The next worker starts only after the previous merge is confirmed on main.'
         : c.design ? 'Approval allows up to ' + count + ' implementation sessions, one at a time. Review each patch and authorize each PR separately.'
           : 'Two read-only sessions inspect the brief and document design decisions. Implementation waits for your approval.';
-  const controls = !c.continuedBy && panel(el('p', {}, message), failure && errorPanel({ message: failure }), actions, error);
+  const controls = !c.continuedBy && panel(el('p', {}, message),
+    lastChange && link(lastChange.id, 'Open the final change to check your local repository'), failure && failure !== c.delivery?.reason && errorPanel({ message: failure }), actions, error);
   return el('div', { class: 'page detail-page delivery-page' },
     el('a', { class: 'back-link', href: '#work' }, '← All work'),
     el('div', { class: 'eyebrow' }, c.continuedBy ? 'DEVELOPER · PREVIOUS ATTEMPT' : 'DEVELOPER · PHASED DELIVERY'),
-    el('div', { class: 'attempt-title' }, el('h1', {}, c.title), workStatus(c)),
+    el('div', { class: 'attempt-title' }, el('h1', {}, c.title), workStatus(c), ui.archive),
     el('p', { class: 'field-hint' }, ui.developerLabel(c)),
     c.implementationGoal && panel(heading('Implementation goal'), reviewText('Implementation goal', c.implementationGoal)),
+    reviewing && controls,
     c.outcomeReview && panel(heading('Outcome verified'), reviewText('Observed behavior', c.outcomeReview.observed),
       el('strong', {}, 'Evidence · ' + c.outcomeReview.merge.slice(0, 8)), reviewText('Evidence', c.outcomeReview.evidence)),
     !c.continuedBy && ui.queuePanel(c.status === 'queued' ? c : children.find(child => child.status === 'queued')),
@@ -182,14 +226,19 @@ export function deliveryView(c, ui) {
     c.design && panel(heading('Architecture decisions'), reviewText('Architecture decisions', c.design.decisions)),
     c.design && panel(el('div', { class: 'attempt-title' }, heading('Implementation sequence'), el('strong', {}, merged + ' of ' + count + ' merged')),
       el('ol', { class: 'change-list' }, c.design.changes.map((change, index) => {
-        const child = children.find(item => item.deliveryPart.index === index);
+        const proof = c.delivery?.changes[index];
+        const child = children.find(item => item.deliveryPart.index === index && (!proof?.id || item.id === proof.id));
         const waiting = c.continuedBy ? 'Previous proposal' : !c.planApproval ? 'Awaiting plan approval' : index > merged ? 'After change ' + index + ' merges' : 'Waiting to start';
         return el('li', {}, el('div', { class: 'attempt-title' }, el('h3', {}, change.title),
-          child ? workStatus(child) : el('span', {}, waiting)), el('p', {}, change.objective), files(change.files),
+          proof?.reported && !proof.verified ? el('strong', {}, 'Merge reported · needs verification') :
+            child ? workStatus(child) : el('span', {}, waiting)),
+        proof?.reason && el('p', { class: 'inline-note' }, proof.reason),
+        proof?.syncPending && el('p', { class: 'inline-note' }, 'Check local repository synchronization separately.'),
+        el('p', {}, change.objective), files(change.files),
         el('p', {}, el('strong', {}, 'Verify · '), change.validation),
         child && link(child.id, child.release?.pr ? 'Open change and PR #' + child.release.pr.number : 'Open change ' + (index + 1)));
       }))),
-    c.status !== 'failed' && controls,
+    c.status !== 'failed' && !reviewing && controls,
     el('details', { class: 'panel delivery-section' }, el('summary', {}, 'Activity and decision history'),
       c.events?.map(event => el('p', {}, new Date(event.at).toLocaleString(), ' · ', event.message))));
 }

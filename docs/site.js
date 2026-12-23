@@ -14,6 +14,19 @@ for (const button of document.querySelectorAll('.copy')) {
     setTimeout(() => { button.textContent = 'Copy'; }, 1800);
   });
 }
+const replies = document.querySelectorAll('[data-reply]');
+for (const reply of replies) {
+  reply.addEventListener('click', () => {
+    for (const other of replies) other.setAttribute('aria-pressed', String(other === reply));
+    for (const plan of document.querySelectorAll('[data-plan]')) {
+      plan.hidden = plan.dataset.plan !== reply.dataset.reply;
+    }
+    const result = document.querySelector('#sample-plan');
+    if (result.getBoundingClientRect().bottom > window.innerHeight) result.scrollIntoView({ block: 'nearest' });
+  });
+}
+if (replies.length) document.querySelector('.sample-options').hidden = false;
+
 const choices = document.querySelectorAll('[data-choice]');
 for (const choice of choices) {
   choice.addEventListener('click', () => {
