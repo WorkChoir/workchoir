@@ -1,0 +1,17 @@
+.workspace-label[href] { border-radius: 6px; justify-content: space-between; }
+.workspace-label[href]:hover, .workspace-label[aria-current] { background: #394332; }
+.workspace-label[href] div { flex: 1; }
+.org-list { padding: 0 22px; }
+.org-list + .section-heading { margin-top: 32px; }
+.org-list > p { padding: 20px 0; }
+.org-row { display: grid; grid-template-columns: minmax(0, 1fr) 155px 125px 145px; align-items: center; gap: 12px; padding: 18px 0; overflow-wrap: anywhere; }
+.org-row + .org-row { border-top: 1px solid var(--border); }
+.org-row h3 { font-weight: 600; font-size: 15px; }
+.org-row p { font-size: 13px; color: #586351; }
+.org-row .tag { justify-self: start; }
+.org-sample { white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 8px; padding: 16px; background: var(--rail); color: var(--paper); }
+.org-steps { display: grid; gap: 8px; padding-left: 18px; }
+@media (max-width: 1030px) {
+  .org-row { display: flex; flex-wrap: wrap; }
+  .org-row > div { width: 100%; }
+}

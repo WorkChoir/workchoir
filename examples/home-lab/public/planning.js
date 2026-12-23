@@ -1,3 +1,4 @@
+import { syncSources, connections, externalRows, externalBadges, externalCard, laneFor, renderBoard } from './backlog.js';
 import { pathDiagram } from './lifecycle.js';
 
 const ideaTarget = idea => ({ ideaId: idea.id, expectedRevision: idea.revision });
@@ -276,45 +277,62 @@ export function backlogView(c) {
       card(text('This Case is unavailable.'), link(href(c), 'Back to backlog'));
   }
   const squad = select([['', 'All Squads'], ...squads], '', { 'aria-label': 'Filter by Squad' });
-  const filter = select([['', 'All work'], ['open','Open ideas'], ['selected','Active cases'], ['deferred','Deferred'], ['completed','Completed'], ['dismissed','Dismissed']], '', { 'aria-label': 'Filter by disposition' });
+  const filter = select([['', 'All work'], ['external','External only'], ['open','Open ideas'], ['selected','Active cases'], ['deferred','Deferred'], ['completed','Completed'], ['dismissed','Dismissed']], '', { 'aria-label': 'Filter by disposition' });
   const query = c.control('search', '', { placeholder: 'Find an idea or subject', 'aria-label': 'Search backlog' });
   const list = el('div', { class: 'hub-stack' });
+  const external = externalRows(c.backlog.sources);
+  const layout = select([['board', 'Board'], ['list', 'List']], 'board', { 'aria-label': 'Backlog view' });
   const runs = c.state.workflowRuns.filter(run => run.domainId === domain.id && ['accepted','waiting_review'].includes(run.status)
     && run.results.some(r => r.output?.topics?.length));
   const open = ideas.filter(i => i.status === 'open').length;
   function render() {
     const rows = [];
+    const matches = values => values.join(' ').toLowerCase().includes(query.value.toLowerCase());
+    const details = items => items.flatMap(item => [item.title, item.reference, item.source.name, item.status]);
     for (const idea of ideas) {
+      const linked = external.filter(items => items[0].ideaId === idea.id).flat();
       const outcome = outcomes.find(o => o.id === idea.outcomeId);
       const spec = outcome?.definition ?? c.lifecycles.find(l => l.id === idea.lifecycleId)?.activeDefinition;
       if ((squad.value && idea.squadId !== squad.value && !spec?.stages.some(s => s.squadId === squad.value)) ||
-        (filter.value && filter.value !== idea.status) || ![idea.title, idea.description, idea.subject, idea.issue].join(' ').toLowerCase().includes(query.value.toLowerCase())) continue;
+        (filter.value && filter.value !== idea.status) || !matches([idea.title, idea.description, idea.subject, idea.issue, ...details(linked)]) ||
+        (!filter.value && layout.value === 'board' && idea.status === 'dismissed')) continue;
       const next = outcome?.stages.filter(s => ['active','blocked','choice','review'].includes(s.status))
         .map(s => spec.stages.find(d => d.id === s.id)?.name + ' · ' + c.labelFor(s.status)).join(' / ');
       const group = squads.find(s => s.id === idea.squadId)?.name;
-      rows.push(el('article', { class: 'panel idea-row' },
+      const lane = laneFor(idea, outcome, linked);
+      rows.push({ lane, node: el('article', { class: 'panel idea-row' },
         el('div', { class: 'idea-rank', title: 'Priority' }, idea.priority ? '#' + idea.priority : '—'),
         el('div', { class: 'idea-copy' }, c.row(badge(idea.status), text([group, spec?.name, idea.subject, idea.issue].filter(Boolean).join(' · '))),
           el('h3', {}, outcome ? link(href(c, outcome.id), idea.title) : idea.title),
+          externalBadges(c, linked, lane),
           (next || idea.suggestion) && text(next || idea.suggestion),
           el('details', {}, el('summary', {}, 'Evidence and history'), ideaSources(c, idea))),
         c.row(!['completed','dismissed'].includes(idea.status) && actions('Manage', () => ideaEditor(c, idea)),
           idea.status === 'dismissed' && actions('Reopen', async () => { await c.post('planning','update',{ ...ideaTarget(idea), status:'open' }); await c.load(); }),
           outcome ? link(href(c, outcome.id), 'Open case →') : idea.status === 'open' && (activeFlows(c).length ?
-            actions('Select lifecycle', () => start(c, idea), 'primary compact') : link('#lifecycles/' + domain.id, 'Create a lifecycle →')))));
+            actions('Select lifecycle', () => start(c, idea), 'primary compact') : link('#lifecycles/' + domain.id, 'Create a lifecycle →')))) });
     }
-    list.replaceChildren(...(rows.length ? rows : [card(c.empty(ideas.length ? 'No matching work' : 'What could improve this Domain?',
-      ideas.length ? 'Try another Squad, status or search term.' : 'Capture an idea now, then decide when to start it. You can also save a finding from the Domain guide.'))]));
+    if (!squad.value && (!filter.value || filter.value === 'external')) {
+      for (const items of external) {
+        if (items[0].ideaId || !matches(details(items))) continue;
+        rows.push({ lane: items[0].lane, node: externalCard(c, items) });
+      }
+    }
+    if (rows.length && layout.value === 'board') return list.replaceChildren(renderBoard(c, rows));
+    list.replaceChildren(...(rows.length ? rows.map(item => item.node) : [card(c.empty(ideas.length || external.length ? 'No matching work' : 'What could improve this Domain?',
+      ideas.length || external.length ? 'Try another Squad, status or search term.' : 'Capture an idea now, then decide when to start it. You can also save a finding from the Domain guide.'))]));
   }
   render();
-  squad.onchange = filter.onchange = query.oninput = render;
-  return el('div', {}, section('Backlog', open + ' open ideas · ' + outcomes.filter(o => o.status === 'active').length + ' active cases · ' + ideas.length + ' total',
+  layout.onchange = squad.onchange = filter.onchange = query.oninput = render;
+  return el('div', {}, section('Backlog', open + ' open ideas · ' + outcomes.filter(o => o.status === 'active').length + ' active cases · ' + external.filter(items => !items[0].ideaId).length + ' external only',
+    domain.enabled && actions('Sync sources', () => syncSources(c)),
     domain.enabled && domain.mode !== 'demo' && c.repositoryList.length > 0 && actions('Link Markdown ticket', () => attachDocument(c)),
     domain.enabled && c.repositoryList.some(r => domain.mode === 'demo' || r.githubRepository) && actions('Link issue or PR', () => attachTicket(c)),
     actions('Add idea', () => ideaEditor(c), 'primary', 'plus')),
+  connections(c),
   runs.length > 0 && el('details', { class: 'panel hub-card' }, el('summary', {}, 'Research proposals'),
     runs.map(r => c.row(link('#run/' + encodeURIComponent(r.id), 'Research · ' + c.date(r.createdAt)), actions('Import ideas', async () => {
       const result = await c.post('planning', 'import', { runId: r.id }); c.toast(result.ideas.length + ' recommendations checked.'); await c.load();
     })))),
-  el('div', { class: 'plan-filters' }, query, squad, filter), list);
+  el('div', { class: 'plan-filters backlog-filters' }, query, squad, filter, layout), list);
 }

@@ -23,6 +23,9 @@ import { workflows, demoIssues } from './lib/catalog.mjs';
 import { createCodePreparer } from './lib/workflow-code.mjs';
 import { captureSources } from './lib/research-sources.mjs';
 import { DomainAPI } from './lib/domain-api.mjs';
+import { handleStarterTeams } from './lib/starter-teams.mjs';
+import { Organization, readConnections } from './lib/organization.mjs';
+import { TeamTools } from './lib/team-tools.mjs';
 import { Planning } from './lib/planning.mjs';
 import { Guide } from './lib/guide.mjs';
 import { Documentation } from './lib/documentation.mjs';
@@ -127,6 +130,7 @@ async function githubIssues(project) {
 }
 
 export async function createWorkChoir(options = {}) {
+  const connections = await readConnections(options.connections);
   const assets = uiFiles(options.assets);
   const { configPath, demoDomains = [], productExamples = [] } = options;
   const demo = !configPath && demoDomains.length > 0;
@@ -186,14 +190,16 @@ export async function createWorkChoir(options = {}) {
     const tickets = new TicketService({ store: platformStore, domains, adapter: options.ticketAdapter });
     const services = { store: platformStore, domains, cases: store, workflows: domainAPI.workflows,
       fetchTicket: (domainId, ticket) => tickets.read(domainId, ticket), dataDir };
-    const planning = new Planning(services);
+    const planning = new Planning({ ...services, backlogConnections: connections.backlog, backlogAdapters: options.backlogAdapters });
+    const organization = new Organization(platformStore, planning.backlog);
+    const teamTools = new TeamTools({ store: platformStore, domains, domainAPI, tools: connections.tools, fetch: options.toolFetch });
     const persistent = new PersistentWork({ ...services, planning });
     domainAPI.workflows.persistent = persistent;
     const guide = new Guide({ ...services, planning, capture: options.guideCapture ?? captureSources });
     planning.guide = guide;
     const model = options.documentationModel ?? documentationModel({ ...services, capacity, runtime: domainAPI.runtime });
     const documentation = new Documentation({ ...services, planning, guide, model });
-    const conversations = new Conversations({ ...services, documentation, model, workflowEngine, capacity });
+    const conversations = new Conversations({ ...services, teamTools, documentation, model, workflowEngine, capacity });
     function answerWaitingQuestions() {
       if (closing || !conversations.queue.size) return;
       try { conversations.drain(); }
@@ -328,6 +334,15 @@ export async function createWorkChoir(options = {}) {
         if (request.method === 'GET' && pathname === '/api/session') { json(response, 200, { token: sessionToken }); return; }
         if (!pathname.startsWith('/api/')) throw new AppError(404, 'not_found', 'Route not found.');
         verifyRequest(request, true);
+        if (await handleStarterTeams(request, pathname, { body, json, response, domainAPI })) return;
+        if (pathname === '/api/team') {
+          if (request.method === 'GET') return json(response, 200, teamTools.view());
+          if (request.method === 'POST') return json(response, 200, await teamTools.command(await body(request), request.headers['idempotency-key']));
+        }
+        if (pathname === '/api/organization') {
+          if (request.method === 'GET') return json(response, 200, organization.view());
+          if (request.method === 'POST') return json(response, 200, organization.setDefault(await body(request)));
+        }
         if (request.method === 'POST' && pathname === '/api/capacity/check-guide') {
           const { caseId, revision, slotId } = await body(request);
           if (typeof caseId !== 'string' || !Number.isInteger(revision) || store.get(caseId).status !== 'queued') {
@@ -585,10 +600,17 @@ export async function createWorkChoir(options = {}) {
     routeDesigns();
     const deliveryTimer = setInterval(() => { delivery.advance(); routeDesigns(); }, 3000);
     deliveryTimer.unref();
+    const scanDue = () => {
+      if (!closing) planning.backlog.tick().catch(() => console.error('Backlog refresh deferred. Check the source status in each Domain.'));
+    };
+    const syncTimer = setInterval(scanDue, 60_000);
+    syncTimer.unref();
+    scanDue();
     return { server, store, platformStore, domains, domainAPI, persistent, capacity, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
       if (closing) return; closing = true;
+      clearInterval(syncTimer);
       clearInterval(conversationTimer);
-      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([temporal?.close(), editorial.close(), checkingGuide, writing, ...development.active.values()]);
+      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([planning.backlog.close(), temporal?.close(), editorial.close(), checkingGuide, writing, ...development.active.values()]);
       await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose));
       await Promise.allSettled([...conversations.pending.values()]);
       store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});

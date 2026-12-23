@@ -1,0 +1,76 @@
+import './fixtures/isolate.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { createHomeLab } from '../examples/home-lab/server.mjs';
+
+test('preview a read-only source, opt in, see WIP, link local work and pause polling', { timeout: 45_000 }, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'workchoir-backlog-browser-'));
+  const app = await createHomeLab({ dataDir, port: 0, connections: {},
+    backlogAdapters: { fetch: () => assert.fail('A demo must never fetch remote tickets.') } });
+  t.after(async () => {
+    try { await app.close(); } finally { await rm(dataDir, { recursive: true, force: true }); }
+  });
+  const errors = [];
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: 'block' });
+  page.setDefaultTimeout(5000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/*', route => {
+    if (new URL(route.request().url()).origin === app.url) return route.continue();
+    errors.push('Unexpected request outside the synthetic installation');
+    return route.abort();
+  });
+  const dialog = page.getByRole('dialog');
+  const click = (name, root = page) => root.getByRole('button', { name, exact: true }).click();
+  const view = () => app.planning.snapshot('fieldnotes');
+  await page.goto(app.url + '/#backlog/fieldnotes');
+  await click('Sync sources');
+  await dialog.getByLabel('Refresh', { exact: true }).selectOption('60');
+  await click('Preview tickets', dialog);
+  await dialog.getByText('Handle whitespace in greeting names').waitFor();
+  assert.equal(view().backlog.sources.length, 0);
+  await click('Confirm sync', dialog);
+  await dialog.waitFor({ state: 'hidden' });
+  const future = page.getByRole('region', { name: 'Future' });
+  await future.getByText('Handle whitespace in greeting names').waitFor();
+  assert.deepEqual(await page.locator('.backlog-lane h2 span').allTextContents(), ['2', '0', '0', '0']);
+  assert.equal(await future.locator('article').count(), 2);
+  assert.equal(view().ideas.length, 0);
+  assert.equal(view().backlog.sources[0].intervalMinutes, 60);
+  await click('Add as idea', future.locator('article').first());
+  await future.getByRole('button', { name: 'Manage' }).waitFor();
+  await click('Link to idea');
+  await click('Link ticket', dialog);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(view().ideas.length, 1);
+  assert.equal(view().outcomes.length, 0);
+  assert.equal(await future.locator('article').count(), 1);
+  await click('Pause sync');
+  await page.getByText(/Manual only · Last synced/).waitFor();
+  assert.equal(view().backlog.sources[0].nextSync, null);
+  await page.reload();
+  const before = await page.getByRole('button', { name: 'Sync now', exact: true }).elementHandle();
+  await click('Sync now');
+  await before.waitForElementState('hidden');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await future.getByRole('button', { name: 'Manage' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth), true);
+  const layout = page.getByLabel('Backlog view');
+  await layout.focus();
+  await layout.press('l');
+  assert.equal(await layout.inputValue(), 'list');
+  assert.equal(await future.count(), 0);
+  await layout.selectOption('board');
+  assert.equal(await future.count(), 1);
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).press('Enter');
+  await click('Disconnect source', dialog);
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(view().backlog.sources.length, 0);
+  assert.equal(view().ideas.length, 1);
+  assert.deepEqual(errors, []);
+});

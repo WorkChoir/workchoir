@@ -1,3 +1,6 @@
+import { organizationPage } from './organization.js';
+import { teamPage } from './team-tools.js';
+import { openStarterTeam } from './starter-teams.js';
 import { askLink, conversationPage } from './conversations.js';
 let persistentUI;
 import { graphPage, graphRows, workPanel } from './work-graph.js';
@@ -275,14 +278,9 @@ function simpleSetup(title, description, fields, submitLabel, action) {
   } }, fields, errors, el('div', { class: 'setup-actions' }, button('Cancel', () => dialog.close()), submit));
   content.append(form);
 }
-function openDomainSetup() {
-  const name = el('input', { required: true, maxlength: 100, placeholder: 'A product or body of work' });
-  const objective = el('textarea', { required: true, rows: 3, maxlength: 4000, placeholder: 'What should this Domain achieve?' });
-  const description = el('textarea', { rows: 2, maxlength: 4000, placeholder: 'Useful context for your team' });
-  simpleSetup('Create a Domain', 'Give related work a home. Repositories and private tool bindings can be configured separately.', [setupField('Name', name), setupField('Objective', objective), setupField('Description', description)], 'Create Domain', async () => {
-    const result = await api('/api/domains', { method: 'POST', body: JSON.stringify({ name: name.value.trim(), objective: objective.value.trim(), description: description.value.trim() }) });
-    navigate('domain', (result.domain || result).id); toast('Domain created.');
-  });
+function openDomainSetup() { openStarters(); }
+function openStarters(domainId) {
+  return openStarterTeam({ el, button, api, setupShell, setupField, setupError, reloadWorkspace, render, navigate, toast }, domainId);
 }
 function openSquadSetup(domainId) {
   const name = el('input', { required: true, maxlength: 100, placeholder: 'For example, Product team' });
@@ -1513,14 +1511,14 @@ function renderChrome() {
   $('#sidebar').replaceChildren(
     closeNav,
     el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('img', { class: 'brand-mark', src: '/workchoir.svg', alt: '' }), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
-    el('div', { class: 'workspace-label' }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Personal workspace'), el('span', {}, 'Powered by WorkChoir'))),
+    el('a', { class: 'workspace-label', href: '#organization', 'aria-current': current.view === 'organization' ? 'page' : undefined }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Organization settings'), el('span', {}, 'Connections & access')), icon('arrow', 16)),
     el('div', { class: 'nav-label' }, 'WORKSPACE'),
-    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('Ask an Agent', 'spark', 'ask'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Agents', 'people', 'agents'), navItem('Skills', 'layers', 'skills'), navItem('Workflows', 'layers', 'workflows'), navItem('Automations', 'clock', 'automations'), navItem('Workers', 'clock', 'workers'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
+    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('Ask an Agent', 'spark', 'ask'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Team & tools', 'people', 'team'), navItem('Skills', 'layers', 'skills'), navItem('Workflows', 'layers', 'workflows'), navItem('Automations', 'clock', 'automations'), navItem('Workers', 'clock', 'workers'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
     el('div', { class: 'sidebar-project-heading' }, el('div', { class: 'nav-label' }, 'YOUR DOMAINS'), el('span', {}, state.projects.length)),
     el('nav', { class: 'project-nav', 'aria-label': 'Domains' }, state.projects.map((p) => el('a', { href: `#domain/${encodeURIComponent(p.id)}`, class: `project-nav-item ${['domain', 'ask', 'skills', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'active' : ''}`, 'aria-current': ['domain', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'page' : undefined }, projectMark(p, true), el('span', {}, p.name), (caseList(p.id).some(needsReview) || domainRuns(p.id).some(ownerDecision)) && el('span', { class: 'project-notification', 'aria-label': 'Review waiting' })))),
     el('div', { class: 'sidebar-bottom' }, el('div', { class: 'local-indicator' }, icon('lock', 15), 'Your local workspace'), el('p', {}, 'Prepared here. Decided by you.'), el('div', { class: 'sidebar-version' }, el('span', {}, 'REFERENCE APP'), el('span', {}, 'v0.1'))),
   );
-  const titles = { ask: 'Ask an Agent', skills: 'Skills', automations: 'Automations', goals: 'Goals & lessons', thread: 'Work thread', workers: 'Workers', graphs: 'Work graphs', graph: 'Work graph', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
+  const titles = { organization: 'Organization settings', team: 'Team & tools', ask: 'Ask an Agent', skills: 'Skills', automations: 'Automations', goals: 'Goals & lessons', thread: 'Work thread', workers: 'Workers', graphs: 'Work graphs', graph: 'Work graph', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
   const mobile = button('', () => { setNavigation(!document.body.classList.contains('nav-open')); if (document.body.classList.contains('nav-open')) closeNav.focus(); }, 'icon-button mobile-menu', 'menu');
   mobile.setAttribute('aria-label', 'Toggle navigation'); mobile.setAttribute('aria-controls', 'sidebar'); mobile.setAttribute('aria-expanded', String(document.body.classList.contains('nav-open')));
   $('#topbar').replaceChildren(el('div', { class: 'breadcrumbs' }, mobile, el('span', { class: 'breadcrumb-root' }, 'Workspace'), icon('chevron', 13), el('span', {}, titles[current.view] || 'Portfolio')), el('div', { class: 'topbar-actions' }, el('span', { class: 'environment-tag' }, el('span', { class: 'connection-dot demo' }), state.mode === 'demo' ? 'DEMO WORKSPACE' : 'LOCAL WORKSPACE'), button('New work', () => openNewWork(['domain','backlog','lifecycles','guide'].includes(current.view) ? current.id : undefined), 'primary compact', 'plus')));
@@ -1566,7 +1564,7 @@ function renderProject(id) {
       el('p', {}, 'Describe the problem. Explore possible causes and review a plan before anyone gets to work.')), askLink(el, id)),
     el('div', { class: 'project-intent panel' }, projectMark(domain), el('div', { class: 'intent-copy' }, el('div', { class: 'eyebrow' }, 'THE CURRENT OBJECTIVE'), el('h2', {}, domain.objective || 'Set an objective for this Domain.')), el('div', { class: 'domain-counts' }, el('span', {}, `${squads.length} Squads`), el('span', {}, `${agents.length} Agents`), el('span', {}, `${domain.resources?.length || 0} resources`))),
     squadRoutes(domain),
-    el('section', { class: 'domain-section' }, sectionTitle('Squads and Agents', 'One Domain. Clear assignments and permissions.', button('Create Squad', () => openSquadSetup(id), 'secondary compact', 'plus')), squads.length ? el('div', { class: 'squad-list' }, squads.map((squad) => el('div', { class: 'squad-label' }, icon('people', 17), el('strong', {}, squad.name), el('span', {}, `${agents.filter((agent) => agent.squadId === squad.id).length} Agents`)))) : el('p', { class: 'field-hint' }, 'Create a Squad before assigning an Agent.'), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Give the work a team.', 'Create a Squad, then configure an Agent from a reusable company role.', squads.length ? button('Create Agent', () => openAgentSetup(id), 'secondary', 'plus') : button('Create Squad', () => openSquadSetup(id), 'secondary', 'plus')))),
+    el('section', { class: 'domain-section' }, sectionTitle('Squads and Agents', 'Manage assignments and permissions for this Domain.', el('div', { class: 'action-group' }, el('a', { class: 'button secondary compact', href: '#team/' + id }, 'Team & tools'), button('Add starter team', () => openStarters(id), 'secondary compact', 'people'), button('Create Squad', () => openSquadSetup(id), 'secondary compact', 'plus'))), squads.length ? el('div', { class: 'squad-list' }, squads.map((squad) => el('div', { class: 'squad-label' }, icon('people', 17), el('strong', {}, squad.name), el('span', {}, `${agents.filter((agent) => agent.squadId === squad.id).length} Agents`)))) : el('p', { class: 'field-hint' }, 'Create a Squad before assigning an Agent.'), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Give the work a team.', 'Create a Squad, then configure an Agent from a reusable company role.', squads.length ? button('Create Agent', () => openAgentSetup(id), 'secondary', 'plus') : button('Create Squad', () => openSquadSetup(id), 'secondary', 'plus')))),
     el('section', { class: 'domain-section' }, sectionTitle('Reusable workflows', 'Start these sequences when needed.', button('Paste workflow', () => openWorkflowPaste(id), 'secondary compact')),
       flows.some(f => !scheduled(f)) && el('div', { class: 'workflow-grid' }, flows.filter(f => !scheduled(f)).map(workflowCard))),
     el('section', { class: 'domain-section' }, sectionTitle('Scheduled automations', 'These workflows can start while you are away.',
@@ -2206,6 +2204,16 @@ function render() {
   renderChrome(); const current = route();
   if (current.view === 'case') { showCase(current.id); return; }
   state.detailRequest++; state.detail = null;
+  if (current.view === 'organization') {
+    $('#main').replaceChildren(organizationPage({ el, button, heading, sectionTitle, api, errorPanel, tag, setupShell,
+      setupField, toast, state, openStarters }));
+    return;
+  }
+  if (current.view === 'team') {
+    $('#main').replaceChildren(teamPage({ el, button, heading, api, navigate, setupField, toast, reloadWorkspace, state,
+      openAgentSetup, openRoleTemplateSetup, renderAgentCard, simpleSetup }, current.id));
+    return;
+  }
   if (['ask', 'skills'].includes(current.view)) {
     $('#main').replaceChildren(conversationPage({ state, el, heading, button, api, navigate, setupField, setupShell, toast, reloadWorkspace,
       errorPanel, relativeTime, openNewWork, openAgentSetup, icon }, projectFor(current.id), current.view === 'skills'));
