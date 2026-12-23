@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { developerModels, developerSelection } from '../lib/developer-models.mjs';
 import { Store } from '../lib/store.mjs';
-import { Delivery, phased, planDigest, planPrompt, readScope, revisionTarget, readResearch, researchSchema, readDesign, requirePriorMerge, canPlan } from '../lib/delivery.mjs';
+import { Delivery, phased, planDigest, planPrompt, readScope, revisionTarget, readResearch, researchSchema, readDesign, requirePriorMerge, deliveryProgress, confirmedOutcome, canPlan } from '../lib/delivery.mjs';
 import { outcomeChecks, recoverCase, recoveryOptions } from '../lib/development.mjs';
-import { codexArguments } from '../lib/executor.mjs';
+import { codexArguments, Executor } from '../lib/executor.mjs';
 
 const project = { enabled: true, githubRepository: 'example-owner/demo', executor: 'codex', release: { enabled: true } };
 const task = { projectId: 'site', domainId: 'site', repositoryBindingId: 'one', bindingDigest: 'bound',
@@ -108,8 +109,63 @@ test('one approved queue entry per change across polls and restarts, no decision
   assert.equal(second.release, undefined);
   merged(second.id, 'e'.repeat(40));
   restarted.advance();
-  assert.equal(store.get(plan.id).status, 'delivered');
+  const pending = store.get(plan.id);
+  assert.equal(pending.status, 'outcome_review');
+  const verify = { ...approve, action: 'verify', expectedRevision: pending.revision, merge: 'e'.repeat(40),
+    observed: 'The site responds with the new greeting.', evidence: 'Smoke report 12' };
+  await assert.rejects(restarted.decide(plan.id, { ...verify, evidence: ' ' }), { code: 'outcome_evidence' });
+  await assert.rejects(restarted.decide(plan.id, { ...verify, merge }), { code: 'stale_plan' });
+  const result = await new Delivery(executor, false).decide(plan.id, verify);
+  assert.equal(result.status, 'delivered');
+  assert.equal(result.outcomeReview.evidence, verify.evidence);
+  assert.equal(result.outcomeReview.merge, verify.merge);
+  assert.equal(canPlan(result), false);
+  await assert.rejects(restarted.decide(plan.id, verify), { code: 'stale_plan' });
   assert.equal(queued.length, 2);
+});
+
+test('Developer selection uses only listed models, supported effort values and explicit CLI overrides', async () => {
+  const models = await developerModels([{ slug: 'test-codex', visibility: 'list', description: 'private',
+    supported_reasoning_levels: [{ effort: 'high' }, { effort: 'high' }, { effort: 'unknown' }] },
+  { slug: 'hidden', visibility: 'hide' }, { slug: '--invalid', visibility: 'list' }]);
+  assert.deepEqual(models, [{ model: 'test-codex', efforts: ['high'] }]);
+  const chosen = { model: 'test-codex', reasoningEffort: 'high' };
+  assert.deepEqual(developerSelection({ developerModel: chosen }, models), { developerModel: chosen });
+  assert.deepEqual(developerSelection({ developerModel: null }, models, chosen), {});
+  assert.deepEqual(developerSelection({}, models, chosen), { developerModel: chosen });
+  for (const bad of [{ model: 'hidden' }, { ...chosen, reasoningEffort: 'xhigh' }, { model: '--invalid' }]) {
+    assert.throws(() => developerSelection({ developerModel: bad }, models), { code: 'invalid_developer_model' });
+  }
+  assert.ok(!codexArguments('/checkout').includes('--model'));
+  for (const readOnly of [true, false]) {
+    const args = codexArguments('/checkout', readOnly, undefined, chosen);
+    assert.deepEqual(args.slice(args.indexOf('--model'), -3), ['--model', 'test-codex', '-c', 'model_reasoning_effort="high"']);
+  }
+});
+
+test('a missing outcome can start a fresh read-only plan from legacy merged history without copying approvals', async t => {
+  const { service, store, executor, queued, plan, approve, merged } = fixture(t);
+  await service.decide(plan.id, approve);
+  merged(queued[0], 'b'.repeat(40));
+  service.advance();
+  merged(queued[1], 'c'.repeat(40));
+  service.advance();
+  const old = store.update(plan.id, { status: 'delivered' }, 'Legacy record');
+  assert.ok(canPlan(old));
+  const command = { expectedRevision: old.revision, expectedBase: 'd'.repeat(40),
+    implementationGoal: 'Connect the handler to the public page.', note: 'The preview was private.' };
+  await assert.rejects(service.startFrom(plan.id, { ...command, note: '' }), { code: 'direction_required' });
+  const selection = { model: 'demo', reasoningEffort: 'high' };
+  executor.developerModels = [{ model: 'demo', efforts: ['high'] }];
+  const followup = await service.startFrom(plan.id, { ...command, developerModel: selection });
+  assert.deepEqual(followup.developerModel, selection);
+  assert.equal(followup.implementationGoal, command.implementationGoal);
+  assert.equal(followup.planContext.previousMerge, 'c'.repeat(40));
+  assert.equal(followup.planApproval, undefined);
+  assert.equal(followup.recoveryOf, plan.id);
+  assert.ok(planPrompt(followup).includes(command.implementationGoal));
+  assert.notEqual(planDigest(followup), planDigest({ ...followup, developerModel: undefined }));
+  assert.notEqual(planDigest(followup), planDigest({ ...followup, implementationGoal: undefined }));
 });
 
 test('a missing merge identity or an altered head pauses the series without scheduling a worker', async t => {
@@ -308,4 +364,84 @@ test('revision of a paused later change retains confirmed merge ancestry through
   assert.deepEqual(retry.planContext, revised.planContext);
   assert.equal(store.successor(queued[1]).id, revised.id);
   assert.equal(store.successor(queued[0]), undefined);
+});
+
+test('only consecutive verified changes advance and local checkout drift stays separate', async t => {
+  const { store, service, queued, plan, approve, merged } = fixture(t);
+  await service.decide(plan.id, approve);
+  const first = merged(queued[0], 'b'.repeat(40));
+  store.update(first.id, { reconciliation: { state: 'reconciliation_required' } });
+  const read = () => deliveryProgress(store.get(plan.id), store);
+  assert.equal(read().changes[0].syncPending, true);
+  assert.equal(read().verifiedCount, 1);
+  service.advance();
+  assert.equal(queued.length, 2);
+  assert.equal(store.get(queued[1]).deliveryPart.previousMerge, 'b'.repeat(40));
+  merged(queued[1], 'c'.repeat(40));
+  assert.equal(read().finalMerge, 'c'.repeat(40));
+  for (const actionDigest of [null, undefined, '', '   ']) {
+    const bad = { ...first, evidence: { digest: actionDigest }, decision: { choice: 'accept', actionDigest },
+      release: { ...first.release, actionDigest } };
+    assert.throws(() => requirePriorMerge(bad), { code: 'merge_unverified' });
+  }
+  store.update(first.id, { release: { ...first.release, actionDigest: 'another-patch' } });
+  const broken = read();
+  assert.equal(broken.verifiedCount, 0);
+  assert.ok(broken.changes.every(item => item.reported && !item.verified));
+  assert.equal(broken.finalMerge, undefined);
+  assert.throws(() => confirmedOutcome(store.get(plan.id), store), { code: 'merge_unverified' });
+  service.advance();
+  assert.equal(store.get(plan.id).status, 'delivery_paused');
+  assert.equal(queued.length, 2);
+});
+
+test('old unverified history can seed only an independent fresh plan, rechecked after preflight', async t => {
+  const { store, service, executor, queued, plan, approve, merged } = fixture(t);
+  await service.decide(plan.id, approve);
+  const first = merged(queued[0], 'b'.repeat(40));
+  const incomplete = { release: { ...first.release, actionDigest: undefined },
+    decision: { choice: 'accept' }, evidence: {} };
+  store.update(first.id, incomplete);
+  service.advance();
+  const original = store.get(plan.id);
+  assert.equal(original.status, 'delivery_paused');
+  assert.ok(deliveryProgress(original, store).canStartFresh);
+  const input = { expectedRevision: original.revision, expectedBase: 'c'.repeat(40), note: 'Inspect the deployed version.' };
+  await assert.rejects(service.startFrom(plan.id, input), { code: 'plan_source' });
+  executor.sources.verify = async () => { store.update(first.id, { release: first.release, decision: first.decision, evidence: first.evidence }); };
+  await assert.rejects(service.startFrom(plan.id, { ...input, fresh: true }), { code: 'plan_source' });
+  store.update(first.id, incomplete);
+  executor.sources.verify = async (_, task) => { assert.equal(task.expectedBase, input.expectedBase); };
+  const proposal = await service.startFrom(plan.id, { ...input, fresh: true });
+  assert.equal(proposal.briefFrom, original.id);
+  assert.equal(proposal.recoveryOf, undefined);
+  assert.equal(proposal.planContext.previousMerge, undefined);
+  assert.equal(proposal.planApproval, undefined);
+  assert.equal(proposal.deliveryMode, 'phased');
+  assert.equal(proposal.decision, null);
+  assert.equal(proposal.release, undefined);
+  assert.equal(deliveryProgress(original, store).freshPlanId, proposal.id);
+  assert.deepEqual(store.get(original.id), original);
+  assert.equal(queued.length, 2);
+});
+
+test('a queued change and a stale Resume cannot outrun lost merge proof', async t => {
+  const { store, service, queued, plan, approve, merged, executor } = fixture(t);
+  await service.decide(plan.id, approve);
+  const first = merged(queued[0], 'b'.repeat(40));
+  service.advance();
+  const next = store.get(queued[1]);
+  const paused = await service.decide(plan.id, { ...approve, action: 'pause', expectedRevision: store.get(plan.id).revision });
+  executor.verifyAttachments = async () => {
+    store.update(first.id, { decision: null });
+  };
+  await assert.rejects(service.decide(plan.id, { ...approve, action: 'resume', expectedRevision: paused.revision }),
+    { code: 'merge_unverified' });
+  assert.equal(store.get(plan.id).revision, paused.revision);
+  let dispatched = false;
+  const worker = new Executor({ store, projectFor: () => { dispatched = true; return project; } });
+  await worker.execute(next);
+  assert.equal(dispatched, false);
+  assert.equal(store.get(next.id).failureCode, 'merge_unverified');
+  assert.match(store.get(next.id).error, /approval/);
 });

@@ -8,7 +8,7 @@ import { tutorial } from '../examples/first-platform/start.mjs';
 test('the tutorial can restart without duplicated work, live calls or elevated permissions', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'workchoir-lesson-'));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
-  let id;
+  let id, threadId;
   for (let attempt = 0; attempt < 2; attempt++) {
     const { app, records } = await tutorial({ dataDir, port: 0 });
     try {
@@ -24,6 +24,13 @@ test('the tutorial can restart without duplicated work, live calls or elevated p
       assert.deepEqual(data.agents[0].capabilities, ['context.read', 'artifact.write']);
       assert.deepEqual(data.agents[0].allowedOutputs, ['research-note']);
       assert.equal(records.idea.status, 'open');
+      threadId ??= records.conversation.id;
+      const path = app.url + '/api/domains/' + records.domain.id + '/conversations';
+      const { threads } = await (await fetch(path, { headers })).json();
+      assert.deepEqual(threads.map(thread => thread.id), [threadId]);
+      assert.equal(records.conversation.agentId, 'local');
+      assert.equal(records.conversation.turns.length, 1);
+      assert.match(records.conversation.turns[0].answer.reply, /Local planning sheet/);
       id ??= records.idea.id;
       assert.deepEqual(app.planning.snapshot(records.domain.id).ideas.map(i => i.id), [id]);
       assert.equal((await fetch(app.url + '/workchoir.svg')).headers.get('content-type'), 'image/svg+xml');

@@ -4,11 +4,19 @@
 
 **One place for people and agents to work together.**
 
-WorkChoir lets a team define what it takes to finish a piece of work. A developer might finish a patch today, a reviewer might decide tomorrow, and a deployment might follow next week. Keep those decisions and their evidence in one Case. Each Domain can define its own stages, owners and completion criteria.
+Start with a problem in your own words. “The public site still shows the old version.” A Domain advisor can check approved sources, ask a follow-up question and suggest a specialist. Review the resulting plan, run it once or save it for reuse.
+
+Agents use **Skills** to approach a task and **capabilities** to determine what they can do. When the work spans several decisions, a **Case** keeps the evidence together from the first check through release and verification.
 
 [Home Lab](examples/home-lab/README.md) is the example web UI. The same local API can serve a different interface or run on its own.
 
 [Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+
+## What’s new in 0.3.0
+
+Try a [conversation and a Skill](examples/first-platform/README.md) with no model account. Install an editable starter team and preview tickets from a tracker before you import them. [Follow a Case](https://workchoir.github.io/workchoir/workflows.html) through verified merges and an owner check of the outcome. [When work needs attention](examples/home-lab/README.md#when-work-needs-attention), Home Lab explains what can safely resume.
+
+Read the [release notes and upgrade instructions](CHANGELOG.md) before opening an existing installation. This experimental, single-owner release is distributed as source on GitHub.
 
 ## Set up a team
 
@@ -20,12 +28,6 @@ Try these steps in [Home Lab](examples/home-lab/README.md) with no provider cred
 
 Installing a starter never activates an Agent or schedule. Real connections use [host configuration and explicit Domain choices](docs/platform.md#organization-settings).
 
-## What’s new in 0.2.0
-
-Follow a [piece of work from design to delivery](https://workchoir.github.io/workchoir/workflows.html). Inspect the work graph to see which change needs a decision. A permanent thread keeps earlier attempts and merged changes together. Track an ongoing Goal, propose a Lesson for review and control how many Domains can use a model at once.
-
-See the [release notes and upgrade instructions](CHANGELOG.md) before opening an existing installation. This is an experimental, single-owner release distributed as source on GitHub.
-
 ## Build your first workspace
 
 ```sh
@@ -35,7 +37,16 @@ npm ci --ignore-scripts
 npm run tutorial
 ```
 
-Open [the tutorial](http://127.0.0.1:4320). The door sign and newsletter disagree about closing time. The walkthrough creates a Domain, a Squad, a draft Researcher and one Idea. Decide what evidence would settle the question. No model or account is required. Stop with Ctrl+C. Run it again to recover the same records.
+Open [the tutorial](http://127.0.0.1:4320). Visitors keep arriving after closing. The starter creates a Community library Domain, a Squad, a draft Researcher, one Idea and a local conversation. Open the planning sheet link in the terminal, reply with the conflicting hours and download your brief. No model or account is required. Stop with Ctrl+C. Run it again to recover the same records.
+
+## Try a conversation and a Skill
+
+```sh
+npm run example:conversation
+npm run example:conversation -- --save
+```
+
+The [scripted walkthrough](examples/first-platform/README.md) combines **Record decisions** with an [importable Skill](examples/first-platform/compare-notices/SKILL.md). The first example runs once and stops at owner review. The second saves a reusable draft. Both use fictional data in memory and leave your installation untouched.
 
 ## Try Home Lab locally
 
@@ -67,6 +78,11 @@ Both servers listen on loopback. Keep them on different ports and state director
 
 ```mermaid
 flowchart LR
+  Q[Question or symptom] --> T[Conversation with an Agent]
+  T --> P{Review the plan}
+  P -->|Run once| O[One-time run and owner review]
+  P -->|Save| F[Reusable Workflow draft]
+  P -->|Needs code| B[Developer Case brief]
   S[Sources and observations] --> G[Cited Domain guide]
   G -->|Owner selects a gap| I[Backlog Idea]
   I -->|Select work| C[Case with a versioned Lifecycle]
@@ -78,12 +94,13 @@ flowchart LR
   R -->|Verified| D[Outcome complete]
 ```
 
-A Workflow describes what agents can do within a stage. The Lifecycle defines what the Domain accepts as complete. A finished workflow can still leave the Case waiting for a decision, a release or other evidence.
+Use **Workflows** for reusable steps on demand and **Automations** for weekly schedules. A **Lifecycle** defines which milestones and evidence a Case needs. For example, a Workflow can compare releases while the Lifecycle still requires someone to check what visitors actually see. You can ask a question or run a one-time plan without designing a Lifecycle.
 
 ## Find your way around
 
 | Goal | Start here |
 | --- | --- |
+| Ask an advisor, import a Skill or review a plan | [First workspace](examples/first-platform/README.md) and [Home Lab walkthrough](examples/home-lab/README.md#start-with-a-problem) |
 | Embed WorkChoir, add a UI or use HTTP | [Platform interface](docs/platform.md) and [server](server.mjs) |
 | Understand decisions, work and evidence | [Platform modules](lib/) |
 | Run the example or configure Domains | [Home Lab guide](examples/home-lab/README.md) and [launcher](examples/home-lab/server.mjs) |

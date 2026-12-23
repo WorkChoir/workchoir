@@ -1,6 +1,8 @@
 # Synthetic domain capability examples
 
-From the Home Lab example directory, run `node domain-examples/run.mjs` with Node 22 or later. No dependencies, credentials, network or model calls are required; all state stays in memory. The runner reports every assertion as `PASS` or `FAIL` and exits nonzero on failure.
+From the WorkChoir repository root, run `npm run examples` with Node.js 22.13 or newer. The command runs the capability checks below and both [Community library conversation examples](../examples/first-platform/README.md#compare-two-decisions-in-the-terminal). All use in-memory state and scripted inputs without a provider or network service.
+
+Run `node domain-examples/run.mjs` for only the capability checks. That runner reports each assertion as `PASS` or `FAIL` and exits nonzero on failure.
 
 These are deterministic contract examples, not live integrations, AI-generated output, a production authorization service, or WorkChoir wire schemas. All identifiers and content are newly authored synthetic fixtures. There are no customer or learner records. The fixtures do not load the private installation or research files.
 

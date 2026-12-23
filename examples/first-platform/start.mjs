@@ -40,7 +40,13 @@ export async function provision(url, plan = lesson) {
     description: 'Compare the two notices and ask the owner to confirm any differences.',
     evidence: 'Example only. The door sign says Saturday 10–14. The newsletter says 10–16.'
   });
-  return { domain, squad, agent, idea };
+  // A local worksheet exercises the public conversation API without a model.
+  // Never send the seed message to a live Agent, even after activation.
+  const conversation = await create(path + '/conversations/send', 'outline', {
+    agentId: 'local', skillId: 'investigate',
+    message: 'People keep arriving after we close on Saturdays.'
+  });
+  return { domain, squad, agent, idea, conversation };
 }
 
 export async function tutorial({ dataDir = '.workchoir/tutorial', port = 4320, address = '' } = {}) {
@@ -64,5 +70,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   });
   console.log(records.domain.name + ' · ' + records.agent.name + ' (' + records.agent.state + ')');
   console.log('Open ' + app.url + '/#domain/' + records.domain.id);
+  console.log('Open the local planning sheet ' + app.url + '/#ask/' + records.domain.id + '/' + records.conversation.id);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { app.close().then(() => process.exit(0)); });
 }

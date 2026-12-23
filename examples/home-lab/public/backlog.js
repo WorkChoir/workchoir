@@ -62,7 +62,7 @@ export function syncSources(c, previous) {
       submit.textContent = 'Confirm sync';
       result.replaceChildren(el('div', { class: 'sync-preview' },
         el('strong', {}, source.selectedOptions[0].textContent + ' · ' + cadence(preview.intervalMinutes)),
-        text(preview.rows.length + ' matching tickets. Confirm to show this snapshot on the board.'),
+        text(preview.rows.length + ' matching tickets. These columns reflect this source alone.'),
         preview.partial && text(partial), el('ol', {}, preview.rows.map(item => el('li', {}, item.title,
           text(item.reference + ' · ' + item.status + ' → ' + lanes[item.lane])))),
         c.actions('Edit source', () => {
@@ -102,54 +102,65 @@ export function connections(c) {
   }));
 }
 
-export function externalRows(sources) {
-  const all = new Map();
-  for (const source of sources) {
-    for (const row of source.rows) {
-      const item = { ...row, source };
-      const list = all.get(row.key) || [];
-      // Project Status carries more detail than an issue's open/closed state.
-      if (source.provider === 'github-projects') list.unshift(item);
-      else list.push(item);
-      all.set(row.key, list);
-    }
-  }
-  return [...all.values()];
+// Join authorized observations to the server's placement without repeating
+// status, source precedence or Case decisions in the browser.
+export function backlogCards({ cards, sources }) {
+  const rows = new Map(sources.map(source => [source.id,
+    new Map(source.rows.map(item => [item.key, { ...item, source }]))]));
+  return cards.map(card => ({
+    ...card, tickets: card.tickets.map(ticket => ({
+      ...ticket, display: rows.get(ticket.displaySourceId).get(ticket.key),
+      items: ticket.sourceIds.map(id => rows.get(id).get(ticket.key)),
+    })),
+  }));
 }
 
-export function laneFor(idea, outcome, sources = []) {
-  if (outcome) {
-    if (outcome.status === 'completed') return 'done';
-    return outcome.stages.some(stage => ['blocked', 'choice', 'review'].includes(stage.status)) ||
-      !outcome.stages.some(stage => stage.status === 'active') ? 'waiting' : 'progress';
-  }
-  if (idea?.status === 'completed') return 'done';
-  if (idea?.status === 'deferred') return 'waiting';
-  return sources[0]?.lane || 'future';
+export function externalBadges(c, card, list) {
+  return [
+    list && c.badge(lanes[card.lane]),
+    card.incomplete && c.text('A linked ticket has no synced status.'),
+    card.tickets.map(ticket => [
+      ticket.disputed && c.el('strong', { class: 'sync-warning' }, 'Sources disagree'),
+      ticket.items.map(item => c.row(c.badge(item.source.name), item.url ? c.link(item.url, item.reference) : c.text(item.reference),
+        c.text(item.status), item.source.error && c.badge('stale'),
+        item.lane !== card.lane && c.el('strong', { class: 'sync-warning' }, 'Source differs · ' + lanes[item.lane]))),
+    ]),
+  ];
 }
 
-export function externalBadges(c, sources, lane) {
-  return sources.map(item => c.row(c.badge(item.source.name), item.url ? c.link(item.url, item.reference) : c.text(item.reference),
-    c.text(item.status), item.source.error && c.badge('stale'),
-    item.lane !== lane && c.el('strong', { class: 'sync-warning' }, 'Source differs · ' + lanes[item.lane])));
+function chooseEvidence(c, ticket, captureRevision) {
+  const options = ticket.items.map(({ source, title, status }) => {
+    const radio = c.control('radio', source.id, { name: 'source', required: true });
+    const label = [source.name, source.settings.connectionId !== source.name && source.settings.connectionId,
+      source.settings.label, status, source.error && 'stale', title].filter(Boolean).join(' · ');
+    return { source, radio, label };
+  });
+  const choices = c.el('fieldset', {}, c.el('legend', {}, 'Source to capture'),
+    options.map(option => c.check(option.label, option.radio)));
+  c.form('Add as idea', 'Sources disagree about ' + ticket.reference +
+    '. Choose which title and status to save as evidence. All sources will stay visible.', [choices], 'Save idea', send => {
+    const choice = options.find(option => option.radio.checked);
+    return send('planning', 'sync-link', { ...target(choice.source), key: ticket.key, captureRevision });
+  });
 }
 
-export function externalCard(c, sources) {
-  const item = sources[0];
-  const input = { ...target(item.source), key: item.key };
+export function externalCard(c, card, list) {
+  const [ticket] = card.tickets;
+  const input = { ...target(ticket.display.source), key: ticket.key };
   const existing = c.ideas.filter(idea => !['completed', 'dismissed'].includes(idea.status));
   function linkExisting() {
     const pick = c.select(existing);
-    c.form('Link to idea', 'Show ' + item.reference + ' alongside a local idea without changing its priority or Case.',
+    c.form('Link to idea', 'Show ' + ticket.reference + ' alongside a local idea without changing its priority or Case.',
       [c.field('Local idea', pick)], 'Link ticket', send => send('planning', 'sync-link', {
         ...input, ideaId: pick.value, ideaRevision: existing.find(i => i.id === pick.value).revision,
       }));
   }
   return c.el('article', { class: 'panel idea-row external-work' },
     c.el('div', { class: 'idea-copy' }, c.row(c.badge('External only')),
-      c.el('h3', {}, item.title), externalBadges(c, sources, item.lane)),
+      c.el('h3', {}, ticket.display.title), externalBadges(c, card, list)),
     c.row(c.actions('Add as idea', async () => {
-      await c.post('planning', 'sync-link', input);
+      if (ticket.disputed) return chooseEvidence(c, ticket, card.captureRevision);
+      await c.post('planning', 'sync-link', { ...input, captureRevision: card.captureRevision });
       await c.load();
       c.toast('Added to the backlog. Select a lifecycle when ready.');
     }), existing.length > 0 && c.actions('Link to idea', linkExisting)));

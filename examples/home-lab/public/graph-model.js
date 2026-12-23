@@ -17,7 +17,12 @@ function queueState(c) {
     : status('active', 'Queued', c.queue?.message || 'Waiting for an available worker.');
 }
 
-function caseState(c, needsMerge) {
+function caseState(c, needsMerge, proof) {
+  if (needsMerge && c.release?.state === 'merged') {
+    if (!proof?.verified || proof.id !== c.id) return status('blocked', 'Merge reported · needs verification',
+      proof?.reason || 'Inspect the merge receipt before counting this change.');
+    return done('Merged', proof.syncPending ? 'Verified on main. Check local repository synchronization separately.' : 'Verified on main.');
+  }
   if (c.status === 'queued') return queueState(c);
   const failed = c.evidence?.checks?.find(check => check.independent && check.status === 'fail');
   const release = c.release;
@@ -25,9 +30,6 @@ function caseState(c, needsMerge) {
   if (release) {
     const { state, reason, pr } = release;
     if (state === 'merged') {
-      if (needsMerge && (!pr?.number || !pr.headSha || pr.headSha !== release.commitSha || !(release.mergeSha || pr.mergeSha))) {
-        return block('Inspect the merge receipt before counting this change.');
-      }
       return done('Merged', 'GitHub confirmed the merge into ' + (release.baseBranch || 'main') + '.');
     }
     if (['closed', 'paused', 'blocked', 'reconciliation_required'].includes(state)) {
@@ -57,8 +59,7 @@ function caseState(c, needsMerge) {
   return block('The worker status could not be verified.');
 }
 
-function changeGates(c, state) {
-  const merged = state.label === 'Merged';
+function changeGates(c, state, merged) {
   const accepted = c?.status === 'accepted';
   const opened = Boolean(c?.release?.pr?.number);
   const prepared = accepted || (c?.status === 'review_ready' && state.tone !== 'blocked');
@@ -68,7 +69,7 @@ function changeGates(c, state) {
   }));
 }
 
-function caseNode(c, history, needsMerge) {
+function caseNode(c, history, needsMerge, proof) {
   const release = c.release;
   const checks = c.evidence?.checks || [];
   const facts = [];
@@ -81,8 +82,8 @@ function caseNode(c, history, needsMerge) {
   if (release?.pr?.number) facts.push('PR #' + release.pr.number);
   for (const check of release?.observation?.checks || []) facts.push(check.name + ' · ' + nice(check.conclusion || check.status || check.state));
   for (const missing of release?.observation?.missingChecks || []) facts.push(missing + ' · Not reported');
-  return { ...caseState(c, needsMerge), pr: release?.pr?.number, href: ref('case', c.id), at: c.updatedAt, facts, worker: c.executor,
-    attempts: history.map(item => ({ href: ref('case', item.id), at: item.updatedAt, label: caseState(item, needsMerge).label })) };
+  return { ...caseState(c, needsMerge, proof), pr: release?.pr?.number, href: ref('case', c.id), at: c.updatedAt, facts, worker: c.executor,
+    attempts: history.map(item => ({ href: ref('case', item.id), at: item.updatedAt, label: caseState(item, needsMerge, proof).label })) };
 }
 
 function summarize(graph, fallback) {
@@ -142,9 +143,10 @@ function phasedGraph(graph, plan, cases, history, links) {
     : plan.status === 'design_review' ? review('Review the design and approve the sequence before implementation begins.')
       : wait('A validated design is required.'), { at: plan.planApproval?.at });
   const parts = [...cases.values()].filter(item => item.deliveryPart?.parentId === plan.id);
-  let merged = 0;
+  const merged = plan.delivery?.verifiedCount ?? 0;
   for (const [i, change] of changes.entries()) {
     const candidates = parts.filter(item => item.deliveryPart.index === i && !item.continuedBy);
+    const proof = plan.delivery?.changes[i];
     const child = candidates[0];
     const gate = !plan.planApproval ? 'Waiting for plan approval.' : i > merged
       ? 'Waiting for change ' + i + ' to merge into main.' : 'Waiting for the next worker session.';
@@ -152,29 +154,36 @@ function phasedGraph(graph, plan, cases, history, links) {
     if (child) {
       const versions = predecessors(child, cases);
       state = candidates.length === 1 && child.deliveryPart.planDigest === plan.planDigest
-        ? caseNode(child, versions, true) : block('The child records do not match one approved change. Inspect the plan.');
-      if (state.label === 'Merged') merged++;
+        ? caseNode(child, versions, true, proof) : block('The child records do not match one approved change. Inspect the plan.');
+      if (proof?.reason && !proof.reported) state = { ...state, ...block(proof.reason) };
+      if (proof?.syncPending && state.facts) state.facts.push('Local sync needs attention');
     }
-    if (!child && i === merged && plan.status === 'implementing') state = status('active', 'Starting', gate);
+    if (!child && i === merged && plan.delivery?.reason) state = block(plan.delivery.reason);
+    else if (!child && i === merged && plan.status === 'implementing') state = status('active', 'Starting', gate);
     const question = child?.designQuestion && child.status === 'waiting_answer' && state.tone === 'review';
     if (question) state = { ...state, ...wait('The Designer needs to clarify this change.') };
     push('change-' + i, 'Change ' + (i + 1), change.title, state, {
-      change, number: i + 1, planned: !child, gates: changeGates(child, state)
+      change, number: i + 1, planned: !child, gates: changeGates(child, state, proof?.verified && proof.id === child?.id)
     });
     if (question) appendQuestion(graph, child, 'change-' + i, links);
   }
+  if (plan.delivery?.finalMerge && (plan.status === 'outcome_review' || plan.outcomeReview)) {
+    push('outcome', 'Owner', 'Verify the requested outcome', plan.outcomeReview
+      ? done('Verified', 'The owner recorded the observed result and evidence.')
+      : review('Check the working result against the goal. Record evidence or describe the missing behavior.'));
+  }
   if (changes.length) graph.progress = merged + ' of ' + changes.length + ' merged';
   summarize(graph, plan.status === 'delivered'
-    ? done('Delivered', 'All planned pull requests merged. Deployment is verified separately.')
+    ? done(plan.outcomeReview ? 'Verified' : 'Merged', plan.outcomeReview ? 'The owner verified the outcome.' : 'All PRs merged. Check the requested outcome.')
     : status('active', 'Confirming', 'Waiting for the parent plan to confirm delivery.'));
-  if (plan.status === 'delivered' && merged !== changes.length) graph.overall = block('The recorded merges do not account for all planned changes.');
+  if (['delivered', 'outcome_review'].includes(plan.status) && merged !== changes.length) graph.overall = block('The recorded merges do not account for all planned changes.');
   if (plan.status === 'delivery_paused') graph.overall = status('blocked', 'Paused', plan.error || 'Future changes are paused. Check the current change before resuming.');
   return graph;
 }
 
 function predecessors(record, cases) {
   const result = [], seen = new Set();
-  while (record && !seen.has(record.id)) {
+  while (record && !record.historyConflict && !seen.has(record.id)) {
     seen.add(record.id);
     result.unshift(record);
     const previous = cases.get(record.recoveryOf);
@@ -186,7 +195,7 @@ function predecessors(record, cases) {
 function latest(record, cases) {
   const seen = new Set();
   while (record?.continuedBy) {
-    if (seen.has(record.id)) return null;
+    if (record.historyConflict || seen.has(record.id)) return null;
     seen.add(record.id);
     const next = cases.get(record.continuedBy);
     if (next?.recoveryOf !== record.id) {
@@ -197,7 +206,7 @@ function latest(record, cases) {
     }
     record = next;
   }
-  return record;
+  return record?.historyConflict ? null : record;
 }
 
 function stepState(run, i, result) {
@@ -284,8 +293,8 @@ export function workGraph(state, kind, id) {
     if (!c) return null;
   }
   if (c && !c.deliveryMode && !c.article && !c.workflowRunId) {
-    const derived = [...cases.values()].find(item => item.briefFrom === c.id && item.deliveryMode === 'phased');
-    if (derived) c = latest(derived, cases) || c;
+    const derived = [...cases.values()].filter(item => item.briefFrom === c.id && item.deliveryMode === 'phased' && !item.historyConflict);
+    if (derived.length === 1) c = latest(derived[0], cases) || c;
   }
   const history = c?.deliveryMode === 'phased' ? predecessors(c, cases) : [];
   const firstDesign = history.find(item => item.designSource)?.designSource;
@@ -319,7 +328,7 @@ export function workGraph(state, kind, id) {
       return phasedGraph(graph, c, cases, history, links);
     }
     for (const item of cases.values()) {
-      if (item.continuedBy || (item.article?.runId !== run.id && item.workflowRunId !== run.id)) continue;
+      if (item.historyConflict || item.continuedBy || (item.article?.runId !== run.id && item.workflowRunId !== run.id)) continue;
       const source = item.sourceAttemptId && run.attempts?.find(attempt => attempt.id === item.sourceAttemptId);
       const parent = source && graph.nodes.find(n => n.key === run.id + '/' + source.stepId);
       if (parent && parent.attempts.at(-1)?.id !== source.id) {
@@ -341,7 +350,7 @@ export function graphIndex(state, project = '') {
   const groups = new Map();
   for (const [kind, rows] of [['run', state.workflowRuns], ['case', state.cases]]) {
     for (const item of rows || []) {
-      if (item.continuedBy || (project && domain(item) !== project)) continue;
+      if (item.archive?.archived || item.continuedBy || (project && domain(item) !== project)) continue;
       const graph = workGraph(state, kind, item.id);
       if (!graph) continue;
       const previous = groups.get(graph.href);

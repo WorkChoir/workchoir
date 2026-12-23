@@ -67,6 +67,12 @@ The worker has model-only credentials and egress, no SSH forwarding, no shared s
 
 Paths must reside under the configured managed roots. Symlinks, hardlinks, sockets, device files, overlapping context/output directories and nonempty initial output directories are rejected. The trusted workflow collector validates declared `result.json` artifacts after confirmed shutdown; it never promotes arbitrary workspace files. Active Agent revision/state/configuration are checked again immediately before model dispatch.
 
+### Designer proposals
+
+The built-in Designer and custom roles based on it receive a drawing contract in the step prompt. Return one to four named directions in the top-level `designs` array of `result.json`. Each has `title`, `desktop` (1280 pixels wide) and `mobile` (390 pixels wide). A screen has a `height` of 360–3000 pixels, a six-digit hex `background` and 3–200 `layers`. Use integer pixel coordinates, at least two single-line text labels and a rectangle. See [the drawing contract](lib/design-output.mjs) for limits and examples.
+
+After the worker stops, WorkChoir uses `@napi-rs/canvas` locally to paint these primitives. It grants no browser, network or code execution capability to the Designer. Keep normal npm optional dependencies enabled for the platform-specific renderer. The collector adds PNG files, or JPEG when that is the only permitted image format. It records their hashes and verifies the exact set for that attempt before forwarding the result. Do not list these generated files in `artifacts`. A stale handoff, Markdown wireframe or manually declared attachment cannot satisfy this check. A blocking question waits for clarification and a genuine `no_change` ends the run without a proposal. Review illustrations attached separately to historical results are outside the original receipt.
+
 `environments` records distinguish `kind:agent` verification environments from `kind:attempt` execution environments. The persisted identity, create-started flag and CAS revisions precede effects. A lost create response is reconciled by inventory and the application ownership marker. If creation might still finish and inventory does not show the resource, automatic duplicate creation is refused. Replaying a model call for an existing attempt is always refused.
 
 ## Repeatable runtime checks

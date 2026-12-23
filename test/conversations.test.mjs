@@ -3,6 +3,7 @@ import test from 'node:test';
 import { PlatformStore } from '../lib/platform-store.mjs';
 import { Conversations } from '../lib/conversations.mjs';
 import { WorkflowService } from '../lib/domain-workflows.mjs';
+import { ExecutionCapacity } from '../lib/execution-capacity.mjs';
 
 function fixture(t) {
   const store = new PlatformStore(':memory:');
@@ -84,6 +85,82 @@ test('cancel and retry use the original turn and do not replay a dispatched mess
   assert.equal(calls.length, 1);
   assert.throws(() => act('retry', { id, expectedRevision: answer.revision }), /already/);
   assert.equal(store.list('workflowRuns').length, 0);
+});
+
+test('held capacity and a pause preserve saved questions across restart, including cancellation', async t => {
+  const { service, calls, store, workflows, act } = fixture(t);
+  service.capacity = workflows.capacity;
+  const held = service.capacity.acquire({ id: 'guide-ask-old', domainId: 'other' });
+  const send = message => act('send', { message, skillId: 'wayfinder' });
+  const saved = send('Still needed');
+  const cancelled = send('Withdraw this one');
+  const capacity = new ExecutionCapacity(store);
+  const restarted = new Conversations({ ...service, capacity });
+  restarted.recover();
+  assert.equal(restarted.waiting().length, 2);
+  assert.match(restarted.view('site', saved.id).turns[0].waitingFor, /shutdown check/);
+  assert.equal(restarted.cancel('site', { id: cancelled.id, expectedRevision: cancelled.revision }, 'cancel-recovered').turns[0].state, 'cancelled');
+  const pause = paused => capacity.configure({ limit: 2, providerLimit: 2, paused, expectedRevision: capacity.policy().revision });
+  pause(true);
+  restarted.drain();
+  assert.match(restarted.waiting()[0].message, /paused/);
+  assert.equal(calls.length, 0);
+  pause(false);
+  restarted.drain();
+  await restarted.pending.get(saved.id);
+  assert.equal(calls.length, 1);
+  assert.equal(restarted.waiting().length, 0);
+  assert.equal(restarted.view('site', saved.id).turns[0].state, 'answered');
+  assert.equal(capacity.occupied()[0].attemptId, held.attemptId);
+  assert.equal(capacity.snapshot().reservations[0].canCheck, false);
+});
+
+test('a lost conversation transport never replays the call or fails the next saved question', async t => {
+  const { service, store, workflows, act } = fixture(t);
+  service.capacity = workflows.capacity;
+  let calls = 0;
+  service.model = async () => { calls++; throw new Error('Connection interrupted'); };
+  const send = message => act('send', { message, skillId: 'wayfinder' });
+  const first = send('Inspect');
+  await service.pending.get(first.id);
+  const second = send('Follow up');
+  const restarted = new Conversations({ ...service, capacity: new ExecutionCapacity(store) });
+  restarted.recover();
+  assert.equal(calls, 1);
+  assert.match(restarted.view('site', first.id).turns[0].error, /retry/);
+  assert.equal(restarted.view('site', second.id).turns[0].state, 'queued');
+  assert.equal(restarted.capacity.occupied()[0].status, 'reconciliation_required');
+});
+
+for (const dispatched of [false, true]) test('restart after claiming a specialist turn ' +
+  (dispatched ? 'requires retry if dispatch was possible' : 'resumes a proven unsent message once'), async t => {
+  const { service, calls, store, workflows, act } = fixture(t);
+  service.capacity = workflows.capacity;
+  let original;
+  // Lose the host immediately after the turn and reservation commit together.
+  service.start = (thread, lease) => {
+    original = lease;
+    assert.equal(store.get('conversations', thread.id).turns[0].attemptId, lease.attemptId);
+    if (dispatched) service.capacity.dispatchChat(lease, 'dispatched');
+  };
+  const saved = act('send', { message: 'Inspect the notices', agentId: 'editor', skillId: 'investigate' });
+  const capacity = new ExecutionCapacity(store);
+  const restarted = new Conversations({ ...service, capacity });
+  restarted.recover();
+  restarted.drain();
+  await restarted.pending.get(saved.id);
+  restarted.recover();
+  const turn = restarted.view('site', saved.id).turns[0];
+  if (dispatched) {
+    assert.match(turn.error, /retry/);
+    assert.equal(calls.length, 0);
+    assert.equal(capacity.occupied()[0].status, 'reconciliation_required');
+  } else {
+    assert.equal(calls.length, 1);
+    assert.equal(turn.state, 'answered');
+    assert.notEqual(turn.attemptId, original.attemptId);
+    assert.equal(capacity.occupied().length, 0);
+  }
 });
 
 test('a queued conversation rechecks specialist grants and respects paused workers', async t => {

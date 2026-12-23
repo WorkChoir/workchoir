@@ -7,11 +7,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { Connection } from '@temporalio/client';
 import { PlatformStore } from '../lib/platform-store.mjs';
 import { WorkflowService } from '../lib/domain-workflows.mjs';
 import { createTemporalRuntime } from '../lib/temporal/worker.mjs';
 
 const spec = fileURLToPath(new URL('../deployment/compose.temporal.yml', import.meta.url));
+
+// The Compose health check only tests TCP. Even after namespace creation,
+// a fresh server may still reject requests in that namespace. Check the
+// actual queue before starting the Worker or sending any schedule commands.
+async function waitForNamespace(address) {
+  const connection = await Connection.connect({ address });
+  const deadline = Date.now() + 30_000;
+  try {
+    for (;;) {
+      try {
+        await connection.withDeadline(deadline, () => connection.workflowService.describeTaskQueue({
+          namespace: 'home-lab', taskQueue: { name: 'home-lab-domain-workflows' },
+        }));
+        return;
+      } catch (error) {
+        if (error.code !== 5 || !/namespace/i.test(error.message) || Date.now() >= deadline) throw error;
+        await delay(250);
+      }
+    }
+  } finally { await connection.close(); }
+}
 
 async function isolatedStack(t, dataDir) {
   // The test owns its project, random loopback port and volume. Never use a
@@ -42,6 +64,7 @@ async function isolatedStack(t, dataDir) {
     async address() {
       const address = await compose('port', 'temporal', '7233');
       assert.match(address, /^127\.0\.0\.1:\d+$/);
+      await waitForNamespace(address);
       return address;
     },
     async restart() {

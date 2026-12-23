@@ -153,6 +153,56 @@ test('remote base drift blocks before Git preparation or publication', async t =
   assert.equal(f.current().release.state, 'blocked'); assert.equal(f.count('prepare'), 0); assert.equal(f.count('push'), 0); assert.equal(f.count('createPullRequest'), 0);
 });
 
+test('a push to main during branch publication stops PR creation and keeps the branch receipt', async t => {
+  const f = await releaseFixture(t);
+  f.handlers.push = () => { f.handlers.getBase = () => ({ sha: 'f'.repeat(40) }); };
+  await f.start();
+  const { release } = f.current();
+  assert.ok(release.pushedAt);
+  assert.equal(f.count('createPullRequest'), 0);
+  assert.equal(release.state, 'blocked');
+  assert.equal(release.observedBase, 'f'.repeat(40));
+  assert.equal(release.beforePush, false);
+});
+
+test('passing CI on the approved head cannot authorize a merge on a different main', async t => {
+  const f = await releaseFixture(t);
+  await f.start();
+  f.handlers.observe = args => {
+    assert.equal(args.expectedBase, f.current().baseCommit);
+    return { ...readyObservation, pr: { ...f.pr(), baseSha: 'e'.repeat(40) } };
+  };
+  await f.observe();
+  assert.equal(f.count('merge'), 0);
+  assert.equal(f.current().release.state, 'blocked');
+  assert.equal(f.current().release.observedBase, 'e'.repeat(40));
+  assert.ok(!f.current().release.mergeRequestedAt);
+  f.handlers.observe = () => ({ state: 'merged', pr: { ...f.pr(), baseSha: 'e'.repeat(40) } });
+  await f.observe();
+  assert.equal(f.current().release.state, 'merged');
+});
+
+test('base movement during final checks blocks the open PR without an uncertain merge receipt', async t => {
+  for (const phase of ['manager', 'adapter']) {
+    const f = await releaseFixture(t);
+    await f.start();
+    const newer = 'd'.repeat(40);
+    f.observations = [readyObservation];
+    if (phase === 'manager') f.handlers.getBase = () => ({ sha: newer });
+    else f.handlers.merge = args => {
+      assert.equal(args.expectedBase, f.current().baseCommit);
+      throw Object.assign(new Error('Main moved before submission'), { code: 'remote_base_changed', observedBase: newer });
+    };
+    await f.observe();
+    const { release } = f.current();
+    assert.equal(f.count('merge'), phase === 'manager' ? 0 : 1);
+    assert.equal(release.state, 'blocked');
+    assert.equal(release.observedBase, newer);
+    assert.ok(!release.mergeRequestedAt);
+    assert.ok(!release.mergeRequestId);
+  }
+});
+
 test('lost push, PR-create and merge responses retain uncertainty and never replay remote writes', async t => {
   for (const operation of ['push', 'createPullRequest', 'merge']) {
     const f = await releaseFixture(t); f.handlers[operation] = () => { throw new Error('Synthetic response lost after possible remote effect.'); };

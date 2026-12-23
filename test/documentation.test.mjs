@@ -7,6 +7,7 @@ import { DomainDirectory, loadDomainConfiguration, safeDomain } from '../lib/dom
 import { validateWorkflow } from '../lib/domain-workflows.mjs';
 import { validateAgentDraft } from '../lib/agent-policy.mjs';
 import { ExecutionCapacity } from '../lib/execution-capacity.mjs';
+import { Conversations } from '../lib/conversations.mjs';
 import { documentationModel } from '../lib/documentation-model.mjs';
 import { Documentation } from '../lib/documentation.mjs';
 import { Guide } from '../lib/guide.mjs';
@@ -512,6 +513,112 @@ test('a lost runtime transport cannot confirm shutdown or release capacity to an
   assert.equal(slot().status, 'reconciliation_required');
 });
 
+test('a Guide interrupted before its first runtime call retires only that reservation on restart', async t => {
+  const { store, agent, invoke, slot } = await isolatedModel(t, () => assert.fail('No dispatch after recovery'));
+  store.create('agents', agent);
+  const lost = invoke();
+  const old = slot();
+  assert.equal(store.get('chatAttempts', old.attemptId).state, 'reserved');
+  assert.equal(store.list('environments').length, 0);
+  const reopened = new ExecutionCapacity(store);
+  const replacement = reopened.acquire({ id: 'case-next', domainId: 'independent' });
+  assert.ok(replacement.generation > old.generation);
+  await assert.rejects(lost, { code: 'stale_worker' });
+  assert.deepEqual(slot(), replacement);
+  assert.equal(store.get('chatAttempts', old.attemptId).state, 'unused');
+  const legacy = new ExecutionCapacity(store);
+  assert.equal(legacy.occupied()[0].status, 'reconciliation_required');
+  assert.equal(legacy.queueInfo().canCheck, false);
+});
+
+test('a mismatched generation or conflicting environment never proves a chat was unused', t => {
+  const store = new PlatformStore(':memory:');
+  t.after(() => store.close());
+  const capacity = new ExecutionCapacity(store);
+  capacity.configure({ limit: 2, providerLimit: 2, paused: false, expectedRevision: capacity.policy().revision });
+  const first = capacity.reserveChat({ domainId });
+  const second = capacity.reserveChat({ domainId: 'other' });
+  const chat = store.get('chatAttempts', first.attemptId);
+  store.put('chatAttempts', { ...chat, generation: first.generation + 1 }, chat.revision);
+  store.create('environments', { runId: second.runId, kind: 'attempt', state: 'running', createStarted: true });
+  const reopened = new ExecutionCapacity(store);
+  assert.equal(reopened.occupied().length, 2);
+  assert.ok(reopened.snapshot().reservations.every(s => s.status === 'reconciliation_required' && !s.canCheck));
+});
+
+for (const stage of ['planned', 'creating', 'stopped']) test('restart at the Docker boundary when the Guide sandbox is ' + stage, async t => {
+  const { runtime, store, dataDir, calls } = await sandboxFixture(t);
+  const domain = { id: domainId, name: 'Public bulletin', enabled: true, documentation: { model: 'codex' }, resources: [] };
+  const domains = new DomainDirectory({ store, configured: [domain] });
+  const agent = store.create('agents', { ...validateAgentDraft(draft, { domain }), state: 'active' });
+  await provision({ runtime, agent });
+  calls.length = 0;
+  const capacity = new ExecutionCapacity(store);
+  const model = documentationModel({ store, domains, runtime, capacity, dataDir });
+  const simulate = runtime.commandRun.bind(runtime);
+  const stop = runtime.stop.bind(runtime);
+  let reopened;
+  runtime.commandRun = async (args, options) => {
+    const attempt = store.list('environments').find(row => row.kind === 'attempt');
+    if (stage === 'planned' && attempt && args[0] === 'ls') reopened = new ExecutionCapacity(store);
+    if (stage === 'creating' && args[0] === 'create') {
+      reopened = new ExecutionCapacity(store);
+      throw new Error('Lost create response');
+    }
+    return simulate(args, options);
+  };
+  runtime.stop = async id => {
+    const result = await stop(id);
+    if (stage === 'stopped') reopened = new ExecutionCapacity(store);
+    return result;
+  };
+  await assert.rejects(model({ domainId, kind: 'ask', prompt: question, schema: { type: 'object' } }), { code: 'stale_worker' });
+  assert.equal(reopened.occupied().length, stage === 'creating' ? 1 : 0);
+  assert.equal(calls.filter(({ args }) => args[0] === 'exec' && args.includes('codex')).length, stage === 'stopped' ? 1 : 0);
+  if (stage === 'planned') assert.ok(!calls.some(({ args }) => args[0] === 'create'));
+  if (stage === 'creating') assert.equal(reopened.occupied()[0].status, 'reconciliation_required');
+});
+
+test('specialist chat binds one Attempt through dispatch and requires the original stopped Docker identity after restart', async t => {
+  const { runtime, store, dataDir, resources, calls } = await sandboxFixture(t);
+  const domain = { id: domainId, name: 'Public bulletin', enabled: true, resources: [] };
+  const domains = new DomainDirectory({ store, configured: [domain] });
+  const agent = store.create('agents', { ...validateAgentDraft({ ...draft, guideOnly: false }, { domain }), state: 'active' });
+  const parent = await provision({ runtime, agent });
+  const simulate = runtime.commandRun.bind(runtime);
+  runtime.commandRun = async (args, options) => args[0] === 'stop' ? { code: 1 } : simulate(args, options);
+  const capacity = new ExecutionCapacity(store);
+  const model = documentationModel({ store, domains, runtime, capacity, dataDir });
+  const conversations = new Conversations({ store, domains, capacity, model });
+  const thread = conversations.execute(domainId, 'send', { agentId: agent.id, skillId: 'investigate', message: question }, 'specialist-check');
+  await conversations.pending.get(thread.id);
+  const attempt = store.list('environments').find(row => row.kind === 'attempt');
+  assert.equal(attempt.attemptId, thread.turns[0].attemptId);
+  assert.equal(store.list('chatAttempts').length, 1);
+  assert.equal(store.get('chatAttempts', attempt.attemptId).state, 'dispatched');
+  assert.equal(calls.filter(({ args }) => args[0] === 'exec' && args.includes('codex')).length, 1);
+  const recovered = new ExecutionCapacity(store);
+  const slot = recovered.snapshot().reservations[0];
+  assert.equal(slot.canCheck, true);
+  assert.match(slot.reason, /model may have run/);
+  const vm = resources.get(attempt.name);
+  for (const observed of [vm, { ...vm, name: parent.name, state: 'stopped' },
+    { ...vm, name: attempt.name, id: 'different', state: 'stopped' }]) {
+    runtime.commandRun = async () => okay(observed);
+    await recovered.checkWorkers(runtime);
+    assert.equal(recovered.occupied()[0].attemptId, attempt.attemptId);
+  }
+  runtime.commandRun = async () => okay({ ...vm, name: attempt.name, state: 'stopped' });
+  await recovered.checkWorkers(runtime);
+  assert.equal(recovered.occupied().length, 0);
+  assert.equal(store.get('environments', attempt.id).observedState, 'stopped');
+  assert.deepEqual(store.get('environments', parent.id), parent);
+  const restarted = new Conversations({ store, domains, capacity: recovered, model });
+  restarted.recover();
+  assert.match(restarted.view(domainId, thread.id).turns[0].error, /retry/);
+  assert.equal(store.list('chatAttempts').length, 1);
+});
+
 test('a confirmed runtime exit frees capacity but a revoked Agent cannot contribute a result', async t => {
   const { store, agent, invoke, slot } = await isolatedModel(t, async (actor, run) => {
     await writeFile(join(run.outputPath, 'response.json'), JSON.stringify({ answer: 'Revoked result.' }));
@@ -783,4 +890,52 @@ test('a late sandbox result cannot clear a different reservation or resurrect an
   assert.equal(slot().status, 'claimed');
   assert.deepEqual(store.get('environments', env.id), env);
   await assert.rejects(capacity.checkGuide(runtime, prior.revision), { code: 'stale_worker' });
+});
+
+test('Workers checks both Domains on startup and exposes a guarded check without any queued Cases', async t => {
+  const { createHomeLab } = await import('../examples/home-lab/server.mjs');
+  const host = await workspace(t);
+  const start = () => host.start(options => createHomeLab({ ...options, agentRuntime: {
+    guideSandboxAbsent: async attempt => { checked.push(attempt.name); return confirmed.has(attempt.domainId); }
+  } }));
+  const checked = [], confirmed = new Set(['other']);
+  const { capacity, platformStore: store } = await start();
+  capacity.configure({ limit: 2, providerLimit: 2, paused: false, expectedRevision: capacity.policy().revision });
+  for (const id of [domainId, 'other']) {
+    const agent = store.create('agents', { domainId: id, guideOnly: true, name: 'Documentation', state: 'active' });
+    const binding = { runtime: 'docker-microvm', domainId: id, agentId: agent.id };
+    const parent = store.create('environments', { ...binding, kind: 'agent', name: 'guide-base-' + id, resourceObserved: true });
+    const runId = 'guide-generate-' + id;
+    const attemptId = 'attempt-' + id;
+    store.create('environments', { ...binding, kind: 'attempt', parentEnvironmentId: parent.id, runId,
+      name: 'sandbox-' + attemptId.slice(0, 10), createStarted: true, state: 'unknown',
+      contextPath: '/private-context', outputPath: '/private-output' }, attemptId);
+    assert.ok(capacity.acquire({ id: runId, domainId: id }));
+  }
+  const app = await start();
+  assert.equal(checked.length, 2);
+  assert.equal(app.capacity.occupied().length, 1);
+  const { token } = await (await fetch(app.url + '/api/session')).json();
+  const request = async (path, body) => fetch(app.url + '/api/' + path, { method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() },
+    body: body && JSON.stringify(body) });
+  const bootstrap = async () => (await request('bootstrap')).json();
+  const chat = 'domains/' + domainId + '/conversations/';
+  const waiting = await (await request(chat + 'send', { message: 'A private saved question', skillId: 'wayfinder' })).json();
+  assert.equal(waiting.turns[0].state, 'queued');
+  const { workers, cases } = await bootstrap();
+  assert.equal(cases.length, 0);
+  assert.equal(workers.queuedQuestions[0].id, waiting.id);
+  assert.doesNotMatch(JSON.stringify(workers), /private-context|private-output|private saved question/);
+  const [reservation] = workers.reservations;
+  assert.equal(reservation.canCheck, true);
+  assert.match(reservation.reason, /Guide sandbox/);
+  const cancel = await request(chat + 'cancel', { id: waiting.id, expectedRevision: waiting.revision });
+  assert.equal((await cancel.json()).turns[0].state, 'cancelled');
+  const check = () => request('capacity/check-guide', { slotId: reservation.id, revision: reservation.revision });
+  assert.equal((await check()).status, 409);
+  confirmed.add(domainId);
+  assert.equal((await check()).status, 200);
+  assert.equal((await check()).status, 409);
+  assert.equal((await bootstrap()).workers.reservations.length, 0);
 });

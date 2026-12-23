@@ -7,7 +7,7 @@ import { ExecutionCapacity } from '../lib/execution-capacity.mjs';
 import { WorkflowService } from '../lib/domain-workflows.mjs';
 import { Planning } from '../lib/planning.mjs';
 import { guidance, PersistentWork } from '../lib/persistence.mjs';
-import { summary, workThread, workspaceIndex } from '../lib/work-threads.mjs';
+import { summary, workThread, workspaceIndex, activityIndex, fileActivity } from '../lib/work-threads.mjs';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -186,6 +186,82 @@ test('stopping workers pauses admission, signals current attempts and fences lat
   assert.equal(newController.signal.aborted, false);
 });
 
+test('archived activity persists across restarts without changing a run or its evidence', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'workchoir-archive-'));
+  const filename = join(dir, 'platform.sqlite');
+  const cases = new Store(':memory:');
+  let platform = new PlatformStore(filename);
+  t.after(async () => { cases.close(); platform.close(); await rm(dir, { recursive: true, force: true }); });
+  const run = platform.create('workflowRuns', { domainId: 'site', status: 'accepted', results: [{ summary: 'Retained' }] }, 'run:one');
+  const view = () => activityIndex({ cases: [], workflowRuns: platform.list('workflowRuns') }, platform);
+  const index = workspaceIndex(cases, platform, {}, view);
+  const before = index('start');
+  const archive = (action, archiveRevision) => fileActivity(cases, platform, 'run', run.id, action,
+    { expectedRevision: run.revision, archiveRevision });
+  archive('archive', 0);
+  assert.equal(index(before.cursor).workflowRuns[0].archive.archived, true);
+  assert.deepEqual(platform.get('workflowRuns', run.id), run);
+  platform.close();
+  platform = new PlatformStore(filename);
+  assert.deepEqual(view().workflowRuns[0].archive, { archived: true, revision: 1 });
+  assert.throws(() => archive('restore', 0), { code: 'archive_changed' });
+  assert.equal(archive('restore', 1).archived, false);
+  assert.throws(() => archive('archive', 0), { code: 'archive_changed' });
+  archive('archive', 2);
+  platform.put('workflowRuns', { ...run, results: [{ summary: 'New evidence' }] }, run.revision);
+  assert.equal(view().workflowRuns[0].archive.archived, false);
+  assert.throws(() => archive('restore', 3), { code: 'activity_changed' });
+  assert.equal(platform.listOutbox().length, 0);
+});
+
+test('archiving pending decisions leaves approvals and work unchanged and restores the same revision', t => {
+  const { cases, store, add } = setup(t);
+  const roundTrip = (kind, item) => {
+    const read = () => kind === 'run' ? store.get('workflowRuns', item.id) : cases.get(item.id);
+    const change = (action, archiveRevision) => fileActivity(cases, store, kind, item.id, action,
+      { expectedRevision: item.revision, archiveRevision });
+    assert.equal(change('archive', 0).archived, true);
+    assert.deepEqual(read(), item);
+    assert.equal(change('restore', 1).archived, false);
+    assert.deepEqual(read(), item);
+  };
+  for (const status of ['waiting_review', 'waiting_answer']) {
+    roundTrip('run', store.create('workflowRuns', { status, reviewDigest: 'awaiting-review' }));
+  }
+  for (const status of ['design_review', 'review_ready', 'waiting_answer', 'outcome_review', 'delivered']) {
+    roundTrip('case', cases.update(add().id, { status, deliveryMode: 'phased', planDigest: 'original' }));
+  }
+  assert.equal(store.listOutbox().length, 0);
+});
+
+test('filing cannot hide active workers or unresolved release effects', t => {
+  const { cases, store, add } = setup(t);
+  const archive = (kind, item) => fileActivity(cases, store, kind, item.id, 'archive',
+    { expectedRevision: item.revision, archiveRevision: 0 });
+  for (const status of ['running', 'queued', 'reconciliation_required']) {
+    const run = store.create('workflowRuns', { status });
+    assert.throws(() => archive('run', run), { code: 'activity_changed' });
+  }
+  const blocked = store.create('workflowRuns', { status: 'blocked', attempts: [{ status: 'executing' }] });
+  assert.throws(() => archive('run', blocked), { code: 'activity_changed' });
+  assert.ok(archive('run', store.create('workflowRuns', { status: 'blocked' })).archived);
+  for (const patch of [{ status: 'implementing' }, { status: 'queued' }, { status: 'running' },
+    { status: 'accepted', release: { state: 'waiting_ci' } }, { status: 'accepted', application: { state: 'applying' } },
+    { status: 'accepted', reconciliation: { state: 'reconciliation_required' } }]) {
+    const item = cases.update(add().id, patch);
+    assert.throws(() => archive('case', item), { code: 'activity_changed' });
+  }
+  const item = cases.update(add().id, { status: 'accepted', release: { state: 'merged' } });
+  const view = () => activityIndex({ cases: cases.list().map(summary), workflowRuns: [] }, store);
+  const index = workspaceIndex(cases, store, {}, view);
+  const before = index('start');
+  archive('case', item);
+  const delta = index(before.cursor).changes;
+  assert.equal(delta.length, 1);
+  assert.equal(delta[0].archive.archived, true);
+  assert.deepEqual(cases.get(item.id), item);
+});
+
 test('one thread preserves earlier merges and paginates without crossing Domains or copied briefs', t => {
   const { store,cases,add }=setup(t);
   const old=add({deliveryMode:'phased'}), first=add({deliveryPart:{parentId:old.id,index:0}});
@@ -353,4 +429,43 @@ test('Temporal fires a scheduled Goal check once and stores its receipt', {
     assert.equal(store.get('goals',saved.id).checks.length,1);
     assert.equal(store.list('ideas').length,1);
   });
+});
+
+test('full and compact Archive agree before push, after filing, across stale tabs and held reservations', t => {
+  const { cases, store, add } = setup(t);
+  const capacity = new ExecutionCapacity(store);
+  const release = { state: 'blocked', beforePush: true };
+  const item = cases.update(add().id, { status: 'accepted', release, decision: { choice: 'accept' } });
+  const get = compact => activityIndex({ cases: [cases.get(item.id)], workflowRuns: [] }, store, compact).cases[0];
+  const index = workspaceIndex(cases, store, {}, () => ({ cases: [get(true)] }));
+  const start = index('start');
+  const file = (record, action, archiveRevision) => fileActivity(cases, store, 'case', item.id, action,
+    { expectedRevision: record.revision, archiveRevision });
+  assert.deepEqual(get(true).archive, get(false).archive);
+  assert.equal(get(true).archive.archived, false);
+  file(item, 'archive', 0);
+  const delta = index(start.cursor);
+  assert.equal(delta.changes[0].archive.archived, true);
+  assert.deepEqual(get(false).archive, delta.changes[0].archive);
+  assert.throws(() => file(item, 'archive', 0), { code: 'archive_changed' });
+  file(item, 'restore', 1);
+  assert.equal(index(delta.cursor).changes[0].archive.archived, false);
+  assert.deepEqual(cases.get(item.id), item);
+  const another = capacity.acquire({ ...item, id: 'other' });
+  assert.ok(get(true).archive);
+  capacity.release(another);
+  const lease = capacity.acquire(item);
+  assert.equal(get(true).archive, undefined);
+  assert.match(get(false).archiveHold, /Worker/);
+  assert.throws(() => file(item, 'archive', 2), { code: 'activity_changed' });
+  capacity.release(lease);
+  file(item, 'archive', 2);
+  cases.update(item.id, { summary: 'Updated' });
+  assert.equal(get(true).archive.archived, false);
+  for (const missing of [{ beforePush: undefined }, { pr: { number: 2 } }, { pushedAt: 'now' }, { mergeRequestedAt: 'now' }, { mergeRequestId: 'pending' }]) {
+    const uncertain = cases.update(item.id, { release: { ...release, ...missing } });
+    assert.match(get(true).archiveHold, /GitHub/);
+    assert.equal(get(false).archive, undefined);
+    assert.throws(() => file(uncertain, 'archive', 3), { code: 'activity_changed' });
+  }
 });

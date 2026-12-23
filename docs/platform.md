@@ -1,6 +1,6 @@
 # Build on WorkChoir
 
-[Run the examples](../examples/README.md) · [Read the HTTP starter](../examples/first-platform/start.mjs) · [Follow a Case through review](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade to 0.2.0](../CHANGELOG.md)
+[Run the examples](../examples/README.md) · [Read the HTTP starter](../examples/first-platform/start.mjs) · [Follow a Case through review](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade to 0.3.0](../CHANGELOG.md)
 
 The public entry point for a local host is `createWorkChoir` from `workchoir`. The browser contract is the same-origin HTTP API under `/api`. Hosts own the process, state directory, trusted files and adapter settings. The browser requests work through the API. It never needs a database handle, provider credential or repository path.
 
@@ -10,7 +10,10 @@ flowchart TB
   O[Your UI or local client] -->|HTTP| API
   API --> P[Backlog, Lifecycles and Cases]
   API --> G[Sources, citations and review]
-  API --> A[Agents, roles and workflows]
+  API --> T1[Conversations and Skills]
+  T1 -->|Reviewed plan| A[Agents, roles and workflows]
+  API --> A
+  T1 --> J
   P --> J[(Local journals)]
   G --> J
   A --> J
@@ -46,6 +49,7 @@ Reuse the same command key only for retries of the same request. The session tok
 | `GET /api/bootstrap` | Read authorized Domains, Squads, Agent states, Cases and runtime status |
 | `GET /api/domains/:id/planning` | Read the Backlog and Lifecycle definitions |
 | `GET /api/domains/:id/guide` | Inspect available evidence and source status |
+| `GET /api/domains/:id/conversations` | List conversations and the Domain Skill catalogue |
 | `GET /api/domains/:id/documentation` | Read the current cited draft and exchanges |
 | `GET /api/cases/:id` | Follow progress and review evidence for a specific Case |
 
@@ -91,6 +95,55 @@ Set `WORKCHOIR_CONNECTIONS` to an absolute path outside your repository and web 
 
 For a software change, a Designer hands off images, acceptance criteria and component decisions. With an eligible client repository, owner acceptance can start read-only Developer planning. Missing details can go back to the Designer. Each subsequent patch and release retains its own review. For a planning conversation, a tool observation is evidence from the selected Agent and Domain. It does not give a Developer session the host credential.
 
+## Conversations and Skills
+
+Use a conversation when the owner knows the symptom and wants to discover the work. The interaction draws on the approach of [Grill with docs](https://www.aihero.dev/skills-grill-with-docs) and [Wayfinder](https://www.aihero.dev/skills-wayfinder) from [Matt Pocock’s Skills](https://github.com/mattpocock/skills). WorkChoir keeps the evolving agreement in the Domain journal. Editing repository documentation requires separate Developer work.
+
+Try the [Community library example](../examples/first-platform/README.md) with `npm run example:conversation`. Compare its one-time run with `npm run example:conversation -- --save`. Both commands use a separate in-memory journal. For a local HTTP client, [the starter](../examples/first-platform/start.mjs) opens a worksheet using the same API as Home Lab.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant UI as Your client
+    participant Host as WorkChoir
+    participant Agent as Advisor or specialist
+    Owner->>UI: Describe a symptom
+    loop Until the brief is clear
+        UI->>Host: Send message with chosen Skill
+        Host-->>UI: Conversation ID and revision
+        Host->>Agent: Scoped context and Skill instructions
+        Agent-->>Host: Findings, question and proposed steps
+        UI->>Host: Open latest turn
+        Host-->>UI: Answer or recoverable error
+        UI-->>Owner: Review evidence and reply
+    end
+    Owner->>UI: Edit the plan
+    UI->>Host: Preview steps and assignments
+    Host-->>UI: Permissions, expanded Skills and digest
+    alt Owner approves one run
+        UI->>Host: Run reviewed plan
+        Host-->>UI: Run ID for tracking through owner review
+    else Owner chooses reuse
+        UI->>Host: Save reviewed plan
+        Host-->>UI: Inactive draft ID
+    end
+```
+
+The client reads `GET /api/domains/:id/conversations` and submits commands to `POST /api/domains/:id/conversations/:action` with a session and an `Idempotency-Key`. A typical sequence follows.
+
+1. `send` accepts `{agentId, skillId, message}`. Use `advisor` for the configured Guide Agent, a named specialist ID, or `local` for the offline worksheet. The response includes the conversation `id` and `revision`. Reopen using `open` with `{id}` until the last turn has an `answer` or `error`. Include `id` and `expectedRevision` for subsequent messages. Conversations stay with their original Agent. The advisor uses provider-approved passages only. Changing that evidence invalidates the displayed answers and prevents admission from a stale conversation.
+2. Build `plan` from the answer and owner edits. It takes `name`, `goal`, `notes`, `success` and one to eight `steps`, each with `title`, `agentId`, `skillId` and `instructions`. Call `preview` with `{id, expectedRevision, plan}`. Show the definition, methods and permissions to the owner. The server appends owner review and limits each step to `context.read` and `artifact.write`.
+3. Send the reviewed input plus the preview `digest` to `run` for one coordinator-backed run, or `save` for a manual draft. Refresh the conversation after either command. One-time runs use an immutable revision, the ordinary workflow journal, outbox and review controls. They create no recurring schedule. The reviewed objective and step instructions carry context to the workers. The chat transcript stays in the conversation.
+4. To create a method, send `skill` with `{agentId, name, instructions, parts}`. The client can read `instructions` from a local Markdown file. The ordered `parts` are Skill IDs, resolved in the same Domain and Agent scope. Up to eight direct references, six levels, twelve distinct methods and 24,000 expanded characters are supported. Any Agent step in a regular workflow may also set `skillId`. The preview pins the resolved instructions so an altered method needs a new review. Skill text supplies guidance and cannot expand the step's permissions.
+
+### Carry the right context forward
+
+A Domain advisor can cite the approved Guide passages available to its provider. A direct specialist conversation uses the assigned role and the messages in that conversation. Home Lab lets the owner prepare an editable question for another specialist. The owner chooses what to send. For code changes, **Review with Developer** opens a separate Case form with the objective, constraints, steps and success criteria. The user still selects the repository and authorizes the work.
+
+A successful `send` can return a pending turn. Keep the conversation ID and poll `open` while the last turn has neither `answer` nor `error`. Display `waitingFor` when `state` is `queued`. A queued turn can survive a server restart. WorkChoir never automatically replays an interrupted model call. Use `cancel` while queued or `retry` after an error, each with `{id, expectedRevision}`. Retry uses the saved message and Skill in the same turn. Show the owner the reply before offering a workflow. If a preview is stale, reopen the thread, refresh assignments and show a new preview before requesting another decision. Reuse an idempotency key only for the same command and payload. The same conversation can launch at most one one-time run. Saving a reusable draft is a separate command.
+
+See [the Home Lab walkthrough](../examples/home-lab/README.md#start-with-a-problem) for the UI and the difference between a Workflow and a Lifecycle.
+
 ## Phased Developer work
 
 For a child change, `GET /api/cases/:id` includes `revisionPlan`. Use this snapshot to offer a plan revision even if the workspace list still shows a running worker. A null value means no revision is available. The host checks both the plan and the current change again on submission. Refresh stale decisions before retrying.
@@ -103,19 +156,77 @@ sequenceDiagram
     participant Host as WorkChoir
     participant Worker as Isolated sessions
     participant GitHub
-    Owner->>Host: Brief and acceptance criteria
+    Owner->>Host: Implementation goal, brief, acceptance criteria and Developer settings
     Host->>Worker: Read-only research, then design
     Worker-->>Owner: Decisions and ordered changes
     Owner->>Host: Approve plan digest
     loop One change at a time
         Host->>GitHub: Check main
-        Host->>Worker: Verify ancestry and prepare one change
+        Host->>Host: Verify ancestry and stage dependencies
+        Host->>GitHub: Recheck main before granting write access
+        Host->>Worker: Prepare one change on the verified commit
         Worker-->>Owner: Patch and checks
         Owner->>Host: Accept exact patch, then authorize PR
-        Host->>GitHub: Open PR and observe checks
+        Host->>GitHub: Check main before push and PR creation
+        Host->>GitHub: Observe the PR base, head, reviews and CI
+        opt Authorized automatic merge
+            Host->>GitHub: Recheck main and request merge of the approved head
+        end
         GitHub-->>Host: Confirm merged head and merge commit
     end
+    Host-->>Owner: All PRs merged, outcome review pending
+    alt Goal observed
+        Owner->>Host: Confirm final merge, observed behavior and evidence
+    else Behavior missing
+        Owner->>Host: Describe the missing work and request a new plan
+        Host->>Worker: Read-only research and design on current main
+        Worker-->>Owner: Fresh design for review
+    end
 ```
+
+Send an `implementationGoal` of up to 2,000 characters for the intended product behavior. Home Lab requires it for implementation from an Advisor brief. The original conversation plan supplies context. The host includes the goal in research, design, plan approval and each worker request.
+
+Local Codex Cases accept `developerModel` with `model` and optional `reasoningEffort` from `capabilities.developerModels`. The host projects only listed identifiers and supported levels from the local Codex model cache at startup. Omit the selection for CLI defaults on new work. A follow-up inherits its prior choice unless the owner supplies a replacement or explicitly sends `null`. A saved selection records the requested CLI arguments. It cannot attest to the model served by a provider. Patch reapplication uses no model.
+
+After all approved changes merge, show `outcome_review`. Older merged plans without owner evidence appear in the same queue. To confirm, send `action` set to `verify` to `POST /api/cases/{id}/delivery` with `expectedRevision`, the plan digest as `actionDigest`, the final merge SHA as `merge`, and nonempty `observed` and `evidence` strings up to 2,000 characters each. Check the approval and merge receipts before recording `outcomeReview` and marking the plan `delivered`. Only the owner assesses the supplied evidence. If work remains, `POST /api/cases/{id}/plan` takes a new `implementationGoal` and `note` along with `expectedRevision` and `expectedBase`. Preserve the earlier merge history and require fresh design approval.
+
+A patch approval covers one base commit and one diff. When the base changes, keep the earlier attempt and request a new review. A published branch or PR may already exist, so check its receipt before starting another release. A local checkout stays separate from the remote merge.
+
+Release adapters receive `expectedBase` and `expectedHead`. Compare the target branch with the reviewed base after CI inspection and immediately before submitting a merge. Remote reads and a merge request are separate operations. Keep GitHub branch rules enabled to enforce merge requirements on the server.
+
+## How Home Lab and embedded clients agree on work
+
+Use the host's decision on each read. A visible control tells the owner which action to request. It cannot authorize an action against an old revision. Commands check the relevant records again, including changes to child Cases, Worker reservations and source tickets.
+
+| Question | Owning module | What a client reads |
+| --- | --- | --- |
+| Can the Developer prepare another change? | [Delivery](../lib/delivery.mjs) | The plan’s `delivery.verifiedCount`, ordered `changes`, `reason` and `finalMerge`. Each change distinguishes `reported`, `verified` and `syncPending`. |
+| Which work continues this Case? | [Case history](../lib/store.mjs) and [Work thread](../lib/work-threads.mjs) | Same-Domain history, including retired attempts. A conflict has `historyConflict` and no trusted current continuation. |
+| Can I file this revision? | [Activity history](../lib/work-threads.mjs) | Eligible records include `archive`. An `archiveHold` explains what needs attention. |
+| Can a Worker start? | [Execution capacity](../lib/execution-capacity.mjs) and [conversations](../lib/conversations.mjs) | Reservations, reasons, optional checks and queued questions in `workers`. |
+| Which column should a ticket occupy? | [Backlog placement](../lib/backlog-placement.mjs) | [Planning](backlog-sync.md) returns `backlog.cards` after applying visibility rules and resolving source disagreements. |
+
+### Verified merges
+
+Only the consecutive verified changes from the start of the approved sequence count. The host checks membership in the approved plan, the accepted patch, the owner decision, the release, the PR head, the merge commit and the target branch. A missing approval fingerprint fails even when every copy is absent. If change 1 loses its proof, a reported merge for change 2 remains in history and the verified count falls to zero. A clean Worker checkout must contain the preceding merge before implementation. The owner's separate checkout can still need synchronization.
+
+For an eligible plan with incomplete proof, `delivery.canStartFresh` allows `POST /api/cases/{id}/plan` with `fresh: true`, `expectedRevision` and the current `expectedBase` from preflight. This starts independent read-only research and design. The new Case retains a reference to the original brief, carries no earlier approval or required merge and needs its own design Decision. Use `delivery.freshPlanId` to navigate to an existing independent plan.
+
+### Work threads and interrupted work
+
+Explicit retries, replaced plans and ordered changes share a Work thread. A copied brief alone starts a separate thread. A foreign claim cannot retire the original Case. For competing continuations in one Domain, preserve the local histories, disable dependent decisions and keep stop controls available. Resolve the underlying records before continuing. The application never chooses a winner by insertion order.
+
+Guide and specialist conversations reserve capacity before dispatch. The host records which Attempt owns the reservation and checks it again before starting external work. A restart can release a reservation with positive proof of non-dispatch or termination. An unknown outcome holds capacity even after its deadline. A previously queued question can wait, be canceled or resume after capacity and permissions are checked. Retry an interrupted call explicitly. Workers exposes checks only where the runtime can identify the relevant sandbox. Use the displayed slot ID and revision with `POST /api/capacity/check-guide`. A stale response cannot release a replacement Worker.
+
+### Verification
+
+The shared read interface is the test surface. Exercise the same Case through full and compact reads, cursor updates, the graph and the command that would advance it. The SQLite fixtures in `test/delivery.test.mjs`, `test/thread-integrity.test.mjs`, `test/persistent-work.test.mjs`, `test/conversations.test.mjs` and `test/backlog.test.mjs` cover changed links, stale revisions, restarts and reordered inputs. Browser tests use local fixtures and simulated external adapters. See the [contributor checks](../CONTRIBUTING.md).
+
+## Archive and restore activity
+
+The workspace snapshot exposes `archive` on eligible runs and Cases. Use its `archived` flag to filter lists while retaining the complete record set for links and graphs. Send `POST /api/activity/{kind}/{id}/archive` or `POST /api/activity/{kind}/{id}/restore` with `expectedRevision` from the work record and `archiveRevision` from `archive.revision`. Use `run` or `case` for the kind and URL-encode the identifier. A stale revision or ineligible action returns HTTP 409.
+
+The local installation stores visibility separately from workflow and Case history. Exclude archived items from the Review inbox and its counters while preserving pending decisions, including design and outcome reviews. Archiving leaves worker state, schedules and approvals unchanged. Only the selected revision is hidden. Later work surfaces automatically.
 
 ## Persistent work in a local installation
 
