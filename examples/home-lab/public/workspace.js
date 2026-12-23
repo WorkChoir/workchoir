@@ -2,7 +2,7 @@ import { backlogView } from './planning.js';
 import { lifecycleView } from './lifecycle.js';
 import { guideView } from './guide.js';
 
-const views = { domain: 'Overview', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Guide', goals: 'Goals & lessons' };
+const views = { domain: 'Overview', ask: 'Ask', skills: 'Skills', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Guide', goals: 'Goals & lessons' };
 export function domainTabs(el, domainId, current) {
   return el('nav', { class: 'domain-tabs', 'aria-label': 'Domain sections' },
     Object.entries(views).map(([view, title]) => el('a', { href: '#' + view + '/' + encodeURIComponent(domainId),

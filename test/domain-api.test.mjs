@@ -58,6 +58,6 @@ test('Domain API creates repository-free work, narrowed roles and reviewed workf
   assert.equal(shown.draft.objective, 'A new objective awaiting owner activation.');
   assert.equal(snapshot.workflowRuns[0].definition.objective, draft.objective);
   assert.equal(snapshot.workflowEngine.state, 'unconfigured');
-  assert.equal(snapshot.domains.length, 6); assert.equal(snapshot.roleTemplates.length, 6);
+  assert.equal(snapshot.domains.length, 6); assert.equal(snapshot.roleTemplates.length, 7);
   assert.equal(snapshot.sourceCatalog.length, 7);
 });

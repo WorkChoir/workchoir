@@ -26,7 +26,7 @@ const definitions = {
   'design-to-development': {
     domainId, name: 'Design handoff', objective: 'Implement a greeting that handles blank names.',
     steps: [
-      { id: 'spec', name: 'Design', agentId: 'designer', capabilities: ['context.read', 'artifact.write'] },
+      { id: 'spec', name: 'Design', agentId: 'designer', capabilities: ['context.read', 'artifact.write'], outputContract: { mediaTypes: ['text/markdown', 'image/png'] } },
       { id: 'implementation', name: 'Implement', agentId: 'developer', capabilities: ['context.read', 'artifact.write', 'code.prepare'], repositoryBindingId: 'application' },
       { id: 'review', name: 'Review', kind: 'owner-review' }
     ]
@@ -56,6 +56,9 @@ function syntheticRuntime(steps, calls) {
       assert.equal(incoming.targetAgentId, agent.id);
       const [artifact] = incoming.output.artifacts;
       assert.equal(await readFile(join(input.contextPath, artifact.sha256), 'utf8'), drafts[previous.id]);
+      if (previous.agentId === 'designer') for (const file of incoming.output.artifacts.slice(1)) {
+        assert.equal(createHash('sha256').update(await readFile(join(input.contextPath, file.sha256))).digest('hex'), file.sha256);
+      }
     }
     const result = { status: 'completed', summary: step.name, artifacts: [] };
     if (agent.id === 'developer') {
@@ -64,7 +67,14 @@ function syntheticRuntime(steps, calls) {
     } else {
       assert.equal(input.workspacePath, undefined);
       assert.throws(() => assertCapability(agent, 'code.prepare'), { code: 'capability_denied' });
-      if (agent.id !== 'designer') {
+      if (agent.id === 'designer') {
+        const layout = width => ({ height: 640, background: '#ffffff', layers: [
+          { x: 24, y: 30, text: 'Name', size: 20, color: '#202830' },
+          { x: 24, y: 68, width, height: 42, radius: 5, color: '#e8eaf0' },
+          { x: 24, y: 144, text: 'Hello, friend!', size: 26, weight: 600, color: '#173569' },
+        ] });
+        result.designs = [{ title: 'Blank name fallback', desktop: layout(580), mobile: layout(330) }];
+      } else {
         assert.equal(capturedSources.sources[0].url, sourceUrl);
         assert.ok(capturedSources.sources[0].text.includes(evidence));
         result.topics = [{ title: 'Synthetic experiments', sourceUrls: [sourceUrl], evidence }];
@@ -138,7 +148,14 @@ async function exercise(definition, dataDir, store, cases) {
       const snapshot = store.get('workflowSourceSnapshots', output.sourceSnapshotId);
       assert.equal(snapshot.sources[0].sha256, createHash('sha256').update(article).digest('hex'));
     }
-    assert.equal(output.artifacts.length, 1);
+    assert.equal(output.artifacts.length, step.agentId === 'designer' ? 3 : 1);
+    if (step.agentId === 'designer') {
+      assert.deepEqual(output.artifacts.slice(1).map(f => f.design.viewport), ['desktop', 'mobile']);
+      for (const image of output.artifacts.slice(1)) {
+        const png = await readFile(store.get('workflowArtifacts', image.id).path);
+        assert.equal(png.readUInt32BE(16), image.design.viewport === 'desktop' ? 1280 : 390);
+      }
+    }
     const [artifact] = output.artifacts;
     const bytes = await readFile(store.get('workflowArtifacts', artifact.id).path);
     assert.equal(createHash('sha256').update(bytes).digest('hex'), artifact.sha256);

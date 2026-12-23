@@ -9,6 +9,10 @@ Start at the **repository root** with Git and Node.js 22.13 or later. Run `npm c
 
 Use **First platform** to learn the API calls that create a workspace. Use **Home Lab** to explore the interface, compare evidence or review a simulated patch. Stop with Ctrl+C. A restart with the same configuration and state path reopens the same records. For an existing installation, use its original launcher and state path. A fresh clone opens a new workspace by default.
 
+## Try the team features
+
+Open Home Lab and choose **Create Domain**. [Preview a Software product or Editorial team](../docs/starter-teams.md) and inspect its draft Agents under **Team & tools**. In the **Fieldnotes** demonstration Domain, [preview sample tickets](../docs/backlog-sync.md) and add one as an Idea. This walkthrough needs no external accounts. [Connecting an Agent to a tool](../docs/team-tools.md) is a separate, optional step.
+
 ## Follow one outcome
 
 1. In the library, find the Idea about Saturday hours. Decide what would prove the notices are accurate. Follow the [tutorial](https://workchoir.github.io/workchoir/) to create a Lifecycle and record the decision.

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DevelopmentSquads } from '../lib/development-squads.mjs';
 import { PlatformStore } from '../lib/platform-store.mjs';
 import { DomainDirectory, loadDomainConfiguration, safeDomain } from '../lib/domains.mjs';
 
@@ -28,6 +29,42 @@ test('Domains need no repository and multiple repositories require an explicit s
   const created = domains.create({ name: 'New work', repositoryPath: '/forged', resources: [{ id: 'forged' }] });
   assert.deepEqual(domains.get(created.id).resources, []);
   assert.equal(domains.addSquad(created.id, { name: 'Editorial squad', domainId: 'app' }).domainId, created.id);
+});
+
+test('Development Squads detect client targets, honor saved routing and keep Designer authority within the Domain', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'homelab-client-'));
+  const platform = new PlatformStore(':memory:');
+  t.after(async () => { platform.close(); await rm(dir, { recursive: true, force: true }); });
+  const path = join(dir, 'domains.json');
+  for (const app of ['editor-web', 'reader-android', 'reader-ios', 'desktop']) {
+    await mkdir(join(dir, 'apps', app), { recursive: true });
+  }
+  await writeFile(path, JSON.stringify({ domains: [
+    { id: 'api', name: 'API', repositoryPath: join(dir, 'backend') },
+    { id: 'reader', name: 'Reader', resources: [
+      { id: 'clients', kind: 'repository', repositoryPath: dir },
+      { id: 'custom', kind: 'repository', clients: ['Other'] }
+    ] }
+  ] }));
+  const domains = new DomainDirectory({ store: platform, configured: await loadDomainConfiguration(path) });
+  const squads = new DevelopmentSquads({ platform, domains });
+  assert.deepEqual(squads.teams().map(s => s.clients), [['Web', 'Android', 'iOS', 'Desktop'], ['Other']]);
+  assert.throws(() => squads.team('reader'), /Choose a client repository/);
+  const local = { domainId: 'reader', roleTemplateId: 'designer', state: 'active' };
+  platform.create('agents', { ...local, domainId: 'api' }, 'outside');
+  platform.create('agents', local, 'primary');
+  const get = () => squads.team('reader', 'clients');
+  assert.equal(get().designerId, 'primary');
+  platform.create('agents', local, 'second');
+  assert.equal(get().designerId, null);
+  const edit = { expectedRevision: 0, repositoryBindingId: 'clients', clients: ['Web'], designerId: 'second' };
+  assert.throws(() => squads.configure('reader', { ...edit, designerId: 'outside' }), /active Designer/);
+  const saved = squads.configure('reader', edit);
+  assert.throws(() => squads.configure('reader', edit), /Squad changed/);
+  assert.equal(get().designerId, 'second');
+  assert.equal(get().revision, saved.revision);
+  assert.deepEqual(get().clients, ['Web']);
+  assert.equal(squads.team('reader', 'custom').designerId, null);
 });
 
 test('named checks belong to each repository binding and invalid lists fail closed', async t => {

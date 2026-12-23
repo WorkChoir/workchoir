@@ -51,6 +51,46 @@ Reuse the same command key only for retries of the same request. The session tok
 
 See [Home Lab's API reference](../examples/home-lab/README.md#local-api) for mutation payloads and review requirements.
 
+## Organization settings
+
+One installation has one owner. A company persona describes a role that can be assigned in multiple Domains. Every assignment has its own Agent ID, permissions and history. Register reusable connections on the host and let each Domain choose its own sources. An Agent gets no tool grants from a starter, Skill or backlog connection.
+
+```mermaid
+flowchart LR
+  H[Host connections] --> P[Domain preview]
+  P -->|Confirm| B[Read-only board]
+  B -->|Owner selects| C[Idea and Case]
+  T[Starter team] --> D[Draft Agents and workflows]
+  D -->|Review and activate| A[Domain Agent]
+  H -->|Grant a specific tool| A
+  A -->|Ask with evidence| R[Plan for owner review]
+  C --> R
+```
+
+Set `WORKCHOIR_CONNECTIONS` to an absolute path outside your repository and web root, or supply `createWorkChoir({ connections: { backlog, tools } })`. Each array is optional. Programmatic configuration takes precedence. Restart the host after file changes. Reference environment variables by name and keep their values in the host's secret store. A connection authorizes neither a schedule nor an Agent by itself.
+
+```json
+{
+  "backlog": [
+    { "id": "delivery", "name": "Product issues", "provider": "github-issues", "repository": "example/product", "domains": ["product"], "tokenEnv": "GITHUB_READ_TOKEN" }
+  ],
+  "tools": [
+    { "id": "production", "kind": "vercel", "name": "Production", "domainId": "product", "projectId": "prj_example", "teamId": "team_example", "productionHost": "www.example.org", "tokenEnv": "VERCEL_READ_TOKEN" }
+  ]
+}
+```
+
+| Local API | Owner decision |
+| --- | --- |
+| `GET /api/organization` | Read allowed Domains, provider, configuration status, interval and revision. |
+| `POST /api/organization` | Send `id`, `expectedRevision` and `intervalMinutes` (0 or 15–10080). A changed default returns 409. It affects new previews only. |
+| [Starter teams](starter-teams.md) | List, preview and install editable drafts under `/api/starter-teams`. No activation happens during install. |
+| [Backlog sync](backlog-sync.md) | Use the Domain's planning endpoints to preview and confirm sources or manage individual links. |
+| [Team and tools](team-tools.md) | Inspect access and change assignments or tool grants under `/api/team`. |
+| `GET /api/domains/:id/conversations` | Read conversations, Skills and eligible specialists. Use `POST` on the same path with an action suffix such as `/send`, `/open`, `/preview`, `/save` or `/run`. |
+
+For a software change, a Designer hands off images, acceptance criteria and component decisions. With an eligible client repository, owner acceptance can start read-only Developer planning. Missing details can go back to the Designer. Each subsequent patch and release retains its own review. For a planning conversation, a tool observation is evidence from the selected Agent and Domain. It does not give a Developer session the host credential.
+
 ## Phased Developer work
 
 For a child change, `GET /api/cases/:id` includes `revisionPlan`. Use this snapshot to offer a plan revision even if the workspace list still shows a running worker. A null value means no revision is available. The host checks both the plan and the current change again on submission. Refresh stale decisions before retrying.

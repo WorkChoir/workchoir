@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Preview and install Software product and Editorial teams, including a Product Manager, draft Skills and owner-reviewed workflows. Ask a specialist or route a reviewed design to Developer planning.
+- Connect GitHub Issues, GitHub Projects, Jira Cloud or committed Markdown to a Domain backlog. Preview and opt in to read-only refresh. The board distinguishes external progress from local Cases.
+- Manage personas, Domain assignments, Vercel and remote MCP reads in Team & tools. Connections and per-Agent grants are separate.
+- Added the pinned `@napi-rs/canvas` dependency to render design previews locally. Install from the lockfile with `npm ci --ignore-scripts`.
+
+### Upgrade and rollback
+
+Stop the host after active work settles and back up the state directory, artifacts and private configuration together. Existing workspaces require no automatic import or permissions migration. New connection settings are optional. Starter teams, grants, conversations, source mirrors and refresh choices use new journal records. For rollback, stop new schedules and workers, preserve the current state, then restore the earlier revision, dependencies and matching backup. Do not replay old commands against a newer external state.
+
 ## 0.2.0 · Persistent work and reviewed delivery
 
 - Permanent work threads and interactive graphs connect retries, plan revisions, child Cases, approvals and GitHub observations.

@@ -12,7 +12,7 @@
     "test": "node --import ./test/fixtures/isolate.mjs --test test/*.test.mjs",
     "test:durability": "HOMELAB_TEST_TEMPORAL=1 node --import ./test/fixtures/isolate.mjs --test --test-concurrency=1 test/workflow-engine.test.mjs test/persistent-work.test.mjs test/durability.integration.mjs",
     "test:runtime": "HOMELAB_TEST_RUNTIME=1 node --test test/runtime-contract.integration.mjs",
-    "test:browser": "node --test test/browser.integration.mjs test/planning-browser.integration.mjs test/documentation-browser.integration.mjs test/site-browser.integration.mjs",
+    "test:browser": "node --import ./test/fixtures/isolate.mjs --test test/organization.integration.mjs test/backlog.integration.mjs test/starter-teams.integration.mjs test/team-tools.integration.mjs test/browser.integration.mjs test/planning-browser.integration.mjs test/documentation-browser.integration.mjs test/site-browser.integration.mjs",
     "acceptance": "node scripts/acceptance.mjs",
     "examples": "node domain-examples/run.mjs",
     "check": "node scripts/check.mjs",
@@ -39,6 +39,7 @@
     "playwright": "1.66.0"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@temporalio/activity": "1.28.0",
     "@temporalio/client": "1.28.0",
     "@temporalio/worker": "1.28.0",

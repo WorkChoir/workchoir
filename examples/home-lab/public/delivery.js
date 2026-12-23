@@ -1,5 +1,5 @@
 // Follow explicit retry links only. A title can be shared by unrelated plans.
-function latestAttempt(record, cases) {
+export function latestAttempt(record, cases) {
   const byId = new Map(cases.map(item => [item.id, item]));
   let current = record;
   while (current.continuedBy) {
@@ -65,20 +65,26 @@ export function deliveryView(c, ui) {
     catch (err) { content.replaceChildren(errorPanel(err, planFromBrief)); return; }
     if (!content.isConnected || !dialog.open) return;
     const note = el('textarea', { rows: 4, maxlength: 2000, id: 'plan-feedback', placeholder: 'What should the implementation deliver? What should the design change?' });
+    const settings = ui.developerControls(c.developerModel);
+    const goal = el('textarea', { rows: 3, maxlength: 2000, placeholder: 'Describe the change people should see or use.' });
+    goal.value = c.implementationGoal || '';
     note.value = c.feedback || '';
     const issue = el('div', { role: 'alert' });
     const start = button('Start research and design', async () => {
       start.disabled = true;
       try {
         const response = await workspaceAction('/api/cases/' + c.id + '/plan',
-          { expectedRevision: c.revision, expectedBase: info.base, note: note.value.trim() });
+          { expectedRevision: c.revision, expectedBase: info.base, note: note.value.trim(),
+            developerModel: settings.value(), ...(goal.value.trim() && { implementationGoal: goal.value.trim() }) });
         dialog.close();
         navigate('case', response.case.id);
       } catch (err) { issue.replaceChildren(errorPanel(err, planFromBrief)); start.disabled = false; }
     }, 'primary');
     start.disabled = Boolean(info.dependencies?.some(item => !item.available)) || !state.capabilities.codexAvailable;
     content.replaceChildren(sourceSummary(info, c.baseCommit), el('strong', {}, c.title),
-      el('p', { class: 'result-text' }, c.objective), files(c.contextBundle?.files.map(item => item.path) || []),
+      ui.setupField('Implementation goal', goal, 'The finished behavior takes priority over preparation steps in the original brief.'),
+      settings.box,
+      el('details', {}, el('summary', {}, 'Original brief'), el('p', { class: 'result-text' }, c.objective)), files(c.contextBundle?.files.map(item => item.path) || []),
       el('div', { class: 'form-field' }, el('label', { for: note.id }, 'Direction for the plan'), note),
       el('p', {}, 'The original work stays in history. Live sessions use your provider quota. No patch will be applied or published.'), issue, start);
   }
@@ -148,6 +154,10 @@ export function deliveryView(c, ui) {
     el('a', { class: 'back-link', href: '#work' }, '← All work'),
     el('div', { class: 'eyebrow' }, c.continuedBy ? 'DEVELOPER · PREVIOUS ATTEMPT' : 'DEVELOPER · PHASED DELIVERY'),
     el('div', { class: 'attempt-title' }, el('h1', {}, c.title), workStatus(c)),
+    el('p', { class: 'field-hint' }, ui.developerLabel(c)),
+    c.implementationGoal && panel(heading('Implementation goal'), reviewText('Implementation goal', c.implementationGoal)),
+    c.outcomeReview && panel(heading('Outcome verified'), reviewText('Observed behavior', c.outcomeReview.observed),
+      el('strong', {}, 'Evidence · ' + c.outcomeReview.merge.slice(0, 8)), reviewText('Evidence', c.outcomeReview.evidence)),
     !c.continuedBy && ui.queuePanel(c.status === 'queued' ? c : children.find(child => child.status === 'queued')),
     missingWorker && workerNotice(),
     openChange && panel(el('div', { class: 'attempt-title' },

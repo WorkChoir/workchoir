@@ -1,3 +1,7 @@
+import { developerModels, developerSelection } from './lib/developer-models.mjs';
+import { library } from './lib/skills.mjs';
+import { Conversations } from './lib/conversations.mjs';
+import { DevelopmentSquads } from './lib/development-squads.mjs';
 import { Delivery, phased, canPlan, pendingQuestion, revisionTarget } from './lib/delivery.mjs';
 import { DevelopmentSources, outcome, recoverCase, recoveryOptions } from './lib/development.mjs';
 import http from 'node:http';
@@ -19,6 +23,9 @@ import { workflows, demoIssues } from './lib/catalog.mjs';
 import { createCodePreparer } from './lib/workflow-code.mjs';
 import { captureSources } from './lib/research-sources.mjs';
 import { DomainAPI } from './lib/domain-api.mjs';
+import { handleStarterTeams } from './lib/starter-teams.mjs';
+import { Organization, readConnections } from './lib/organization.mjs';
+import { TeamTools } from './lib/team-tools.mjs';
 import { Planning } from './lib/planning.mjs';
 import { Guide } from './lib/guide.mjs';
 import { Documentation } from './lib/documentation.mjs';
@@ -123,6 +130,7 @@ async function githubIssues(project) {
 }
 
 export async function createWorkChoir(options = {}) {
+  const connections = await readConnections(options.connections);
   const assets = uiFiles(options.assets);
   const { configPath, demoDomains = [], productExamples = [] } = options;
   const demo = !configPath && demoDomains.length > 0;
@@ -162,6 +170,7 @@ export async function createWorkChoir(options = {}) {
       return true;
     });
     const capabilities = { codexAvailable: await available('codex'), githubAvailable: await available('gh') };
+    capabilities.developerModels = !demo && capabilities.codexAvailable ? await developerModels(options.codexCatalog) : [];
     const limitations = [
       'This local WorkChoir runtime persists records, defaults to one model worker and requires manual reconciliation after interruption.',
       'Preparation is isolated. Accepted Development work has separate local application and GitHub release commands. Release can commit, open a PR and conditionally merge the exact approved commit without bypassing GitHub requirements.',
@@ -181,13 +190,21 @@ export async function createWorkChoir(options = {}) {
     const tickets = new TicketService({ store: platformStore, domains, adapter: options.ticketAdapter });
     const services = { store: platformStore, domains, cases: store, workflows: domainAPI.workflows,
       fetchTicket: (domainId, ticket) => tickets.read(domainId, ticket), dataDir };
-    const planning = new Planning(services);
+    const planning = new Planning({ ...services, backlogConnections: connections.backlog, backlogAdapters: options.backlogAdapters });
+    const organization = new Organization(platformStore, planning.backlog);
+    const teamTools = new TeamTools({ store: platformStore, domains, domainAPI, tools: connections.tools, fetch: options.toolFetch });
     const persistent = new PersistentWork({ ...services, planning });
     domainAPI.workflows.persistent = persistent;
     const guide = new Guide({ ...services, planning, capture: options.guideCapture ?? captureSources });
     planning.guide = guide;
     const model = options.documentationModel ?? documentationModel({ ...services, capacity, runtime: domainAPI.runtime });
     const documentation = new Documentation({ ...services, planning, guide, model });
+    const conversations = new Conversations({ ...services, teamTools, documentation, model, workflowEngine, capacity });
+    function answerWaitingQuestions() {
+      if (closing || !conversations.queue.size) return;
+      try { conversations.drain(); }
+      catch { console.error('Conversation queue check failed. Check the local journal.'); }
+    }
     const managedDomains = () => domains.list().filter(d => d.documentation && (d.enabled || d.guideEnabled));
     const discoveries = new Map();
     function discover(id) {
@@ -208,6 +225,7 @@ export async function createWorkChoir(options = {}) {
       writing = (async () => {
         for (const domain of managedDomains()) {
           if (closing) break;
+          answerWaitingQuestions();
           if (executor?.queue.some(id => store.get(id).projectId === domain.id) || capacity.conflict({ domainId: domain.id })) continue;
           if (domain.documentation.model === 'codex' && !options.documentationModel &&
             !platformStore.list('agents').some(a => a.domainId === domain.id && a.guideOnly && a.state === 'active')) continue;
@@ -265,9 +283,16 @@ export async function createWorkChoir(options = {}) {
         if (evidence.digest !== record.evidence.digest || evidence.checks.some(check => check.independent && check.status === 'fail')) throw new AppError(409, 'evidence_changed', 'The approved files changed. Prepare and review a new result before release.');
       } });
     executor.sources = repositoryServices;
+    executor.developerModels = capabilities.developerModels;
     const delivery = new Delivery(executor, capabilities.codexAvailable);
+    const development = new DevelopmentSquads({ platform: platformStore, store, domains, workflows: domainAPI.workflows, delivery, executor });
+    executor.canRequestDesign = c => c.workflowId === 'development' && c.context === 'project-work' && !c.workflowRunId &&
+      !c.article && !c.preparationMode?.includes('reapply') && (c.designSource?.rounds ?? 0) < 2 &&
+      development.teams().some(team => team.domainId === c.projectId && team.repositoryBindingId === c.repositoryBindingId);
     await releases.recover();
-    const bootstrap = compact => ({ ...domainAPI.snapshot(), workflowEngine, projects: domains.list().map(safeDomain),
+    const bootstrap = compact => ({ ...domainAPI.snapshot(), workflowEngine,
+      agentSkills: [...library, ...platformStore.list('skills')].map(({ id, name, agentId, domainId }) => ({ id, name, agentId, domainId })),
+      developmentSquads: development.teams(), designRoutes: platformStore.list('designRoutes'), designRequests: platformStore.list('designRequests'), projects: domains.list().map(safeDomain),
       domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples,
       cases: store.list().map(item => safeCase(item, store, capacity, compact)), mode: demo ? 'demo' : 'private',
       capabilities, limitations, contextLimits, workers: capacity.snapshot() });
@@ -309,21 +334,30 @@ export async function createWorkChoir(options = {}) {
         if (request.method === 'GET' && pathname === '/api/session') { json(response, 200, { token: sessionToken }); return; }
         if (!pathname.startsWith('/api/')) throw new AppError(404, 'not_found', 'Route not found.');
         verifyRequest(request, true);
+        if (await handleStarterTeams(request, pathname, { body, json, response, domainAPI })) return;
+        if (pathname === '/api/team') {
+          if (request.method === 'GET') return json(response, 200, teamTools.view());
+          if (request.method === 'POST') return json(response, 200, await teamTools.command(await body(request), request.headers['idempotency-key']));
+        }
+        if (pathname === '/api/organization') {
+          if (request.method === 'GET') return json(response, 200, organization.view());
+          if (request.method === 'POST') return json(response, 200, organization.setDefault(await body(request)));
+        }
         if (request.method === 'POST' && pathname === '/api/capacity/check-guide') {
           const { caseId, revision, slotId } = await body(request);
           if (typeof caseId !== 'string' || !Number.isInteger(revision) || store.get(caseId).status !== 'queued') {
             throw new AppError(409, 'queue_changed', 'The queue changed. Refresh the Case.');
           }
           if (!await capacity.checkGuide(domainAPI.runtime, revision, slotId)) {
-            throw new AppError(409, 'worker_unconfirmed', 'Docker could not confirm that the Guide sandbox is absent. Check the local Docker connection and worker status. The queue is still paused.');
+            throw new AppError(409, 'worker_unconfirmed', 'Docker could not confirm that the worker sandbox is absent. Check the local Docker connection and worker status. The queue is still paused.');
           }
           json(response, 200, { released: true }); return;
         }
-        const workspace = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/(planning|guide|tickets|documentation)(?:\/([a-z-]+))?$/);
+        const workspace = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/(planning|guide|tickets|documentation|conversations)(?:\/([a-z-]+))?$/);
         if (workspace) {
           const [, domainId, area, action] = workspace;
           domains.get(domainId);
-          const service = { planning, guide, tickets, documentation }[area];
+          const service = { planning, guide, tickets, documentation, conversations }[area];
           if (!action && request.method === 'GET') {
             json(response, 200, await service.snapshot(domainId)); return;
           }
@@ -372,6 +406,23 @@ export async function createWorkChoir(options = {}) {
             ? projectFor(store.get(input.caseId).projectId, store.get(input.caseId))
             : domains.repository(input.domainId, input.repositoryBindingId);
           json(response, 200, await executor.sources.inspect(project)); return;
+        }
+        const team = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/development-squad$/);
+        if (request.method === 'POST' && team) {
+          json(response, 200, { squad: development.configure(team[1], await body(request)) }); return;
+        }
+        const designReview = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/(review|development)$/);
+        if (request.method === 'POST' && designReview) {
+          const result = development.review(decodeURIComponent(designReview[1]), await body(request), designReview[2] === 'development');
+          if (result.route?.status === 'pending') result.route = await development.dispatch(result.run.id);
+          json(response, 200, result); return;
+        }
+        const requestDesign = pathname.match(/^\/api\/cases\/([a-f0-9-]+)\/request-design$/);
+        if (request.method === 'POST' && requestDesign) {
+          const input = await body(request);
+          const c = store.get(requestDesign[1]);
+          if (c.revision !== input.expectedRevision) throw new AppError(409, 'revision_conflict', 'Refresh the Developer Case.');
+          json(response, 200, { request: development.requestDesign(c) }); return;
         }
         const article = pathname.match(/^\/api\/workflow-runs\/([^/]+)\/article$/);
         if (request.method === 'POST' && article) {
@@ -433,7 +484,8 @@ export async function createWorkChoir(options = {}) {
             if (!issue) throw new AppError(409, 'issue_not_loaded', 'Load the project issue list before starting work from an issue.');
           }
           const attachments = normalizeAttachments(input.attachments);
-          const admitted = { ...phased(project, input), ...(input.workflowId === 'development' && outcome(input)), projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
+          const selection = developerSelection(input, input.workflowId === 'development' && project.executor === 'codex' ? executor.developerModels : []);
+          const admitted = { ...selection, ...phased(project, input), ...(input.workflowId === 'development' && outcome(input)), projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
           const result = store.create(admitted, request.headers['idempotency-key'], () => {
             if (store.list().filter(record => ['queued', 'preparing', 'running', 'validating'].includes(record.status)).length >= 10) throw new AppError(429, 'queue_full', 'The local queue is full. Finish or cancel existing work.');
             store.saveContextFiles(attachments.files);
@@ -524,6 +576,9 @@ export async function createWorkChoir(options = {}) {
     releases.startLoop();
     editorial.start();
     await discoverAll();
+    conversations.recover();
+    const conversationTimer = setInterval(answerWaitingQuestions, 1500);
+    conversationTimer.unref();
     maintain();
     guideTimer = setInterval(() => {
       if (closing || checkingGuide) return;
@@ -539,12 +594,26 @@ export async function createWorkChoir(options = {}) {
     }, 30_000);
     guideTimer.unref();
     for (const id of resume) executor.enqueue(id);
-    const deliveryTimer = setInterval(() => delivery.advance(), 3000);
+    const routeDesigns = () => {
+      try { development.tick(); } catch { console.error('Development Squad routing deferred. Check the workflow and Case status.'); }
+    };
+    routeDesigns();
+    const deliveryTimer = setInterval(() => { delivery.advance(); routeDesigns(); }, 3000);
     deliveryTimer.unref();
+    const scanDue = () => {
+      if (!closing) planning.backlog.tick().catch(() => console.error('Backlog refresh deferred. Check the source status in each Domain.'));
+    };
+    const syncTimer = setInterval(scanDue, 60_000);
+    syncTimer.unref();
+    scanDue();
     return { server, store, platformStore, domains, domainAPI, persistent, capacity, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
       if (closing) return; closing = true;
-      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([temporal?.close(), editorial.close(), checkingGuide, writing]);
-      await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose)); store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});
+      clearInterval(syncTimer);
+      clearInterval(conversationTimer);
+      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([planning.backlog.close(), temporal?.close(), editorial.close(), checkingGuide, writing, ...development.active.values()]);
+      await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose));
+      await Promise.allSettled([...conversations.pending.values()]);
+      store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});
     } };
   } catch (error) { clearInterval(relayTimer); await temporal?.close(); await executor?.stop(); await releases?.stop(); server?.close(); store?.close(); platformStore?.close(); await unlink(lockPath).catch(() => {}); throw error; }
 }

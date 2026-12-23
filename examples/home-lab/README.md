@@ -30,6 +30,15 @@ The five demonstration Domains share a tiny synthetic repository. The demo execu
 
 Data persists in `.home-lab/`, which is ignored by Git. Stop the server with Ctrl+C. A second server cannot use the same data directory.
 
+## Set up a Domain
+
+Choose **Create Domain** from the portfolio. Choose **Software product** for a Product Manager, Designer and Developer, **Editorial** for a research and publishing team, or **Blank** to choose roles yourself. Review the [starter team](../../docs/starter-teams.md) and choose **Install drafts**. To add a second team to an existing Domain, open its overview and choose **Add starter team**.
+
+- In **Team & tools**, filter by Domain, inspect access, create a reusable persona or grant an individual tool. [Set up Vercel and remote MCP reads](../../docs/team-tools.md).
+- In **Organization settings**, select **Set up a connection** for a provider and Domain. Adapt the configuration example on the host. **Edit default** suggests an interval for future previews. Existing schedules stay unchanged.
+- Choose **Backlog** beside a Domain, then **Sync sources**. Preview before you confirm. [Try the offline board or connect a tracker](../../docs/backlog-sync.md).
+- In **Ask an Agent**, describe a symptom to the Domain advisor or choose a specialist and Skill. Review the proposed steps before running once or saving a reusable workflow. Model sessions and workflow execution need their respective [runtime](../../agent-runtime.md) and [coordinator](../../deployment/README.md).
+
 ## Plan work in a Domain
 
 Open a Domain and choose **Backlog**, **Lifecycles** or **Guide**. These views work locally with SQLite. You can define a process and record manual work without a repository, model or Temporal service. Starting a bound Workflow still requires its Agents and coordinator.
@@ -45,7 +54,7 @@ New research batches create one Idea per topic when they reach review. For an ol
 
 ### External tickets
 
-**Link Markdown ticket** reads one committed `.md` or `.markdown` file from a configured repository at Git HEAD. Use a relative path such as `tickets/ABC-123.md`. **Link issue or PR** reads a bound GitHub issue or PR and up to 50 conversation comments. **Refresh ticket** preserves the owner’s rank and prior evidence. A changed ticket triggers reassessment of an active Case. Backlog refresh is manual and separate from guide refresh.
+**Link Markdown ticket** reads one committed `.md` or `.markdown` file from a configured repository at Git HEAD. Use a relative path such as `tickets/ABC-123.md`. **Link issue or PR** reads a bound GitHub issue or PR and up to 50 conversation comments. **Refresh ticket** preserves the owner’s rank and prior evidence. A changed ticket triggers reassessment of an active Case. Refreshing linked evidence remains manual. See [Backlog sync](../../docs/backlog-sync.md) for read-only ticket discovery and scheduled board refreshes.
 
 For Markdown changes, use the reviewed Developer path. **Draft reply** prepares a GitHub comment locally. Sending requires `"allowTicketReplies": true` on that repository in private host configuration and explicit approval of the preview. This permission is independent of release permissions. A changed thread requires a new preview. Check GitHub manually if a delivery receipt is uncertain. Demo approval only simulates delivery.
 

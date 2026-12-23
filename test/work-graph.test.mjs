@@ -11,6 +11,36 @@ function delivery() {
   return { state, plan, child, read: (id = 'plan') => workGraph(state, 'case', id) };
 }
 
+test('Designer requests and reviewed answers stay connected to the first design across revisions', () => {
+  const { state, plan, read } = delivery();
+  const workflow = (id, status) => ({ id, domainId: 'site', definition: { name: id, steps: [
+    { id: 'check', kind: 'owner-review', name: 'Owner review' }
+  ] }, status, stepIndex: 0 });
+  const reply = workflow('answer', 'waiting_review');
+  state.workflowRuns = [workflow('layout', 'accepted'), reply];
+  state.designRequests = [{ domainId: 'site', caseId: plan.id, runId: reply.id }];
+  Object.assign(plan, { designSource: { runId: 'layout', direction: 'A' }, status: 'waiting_answer',
+    designQuestion: 'Which focus state?', design: undefined });
+  assert.equal(read().focus.href, '#run/answer');
+  assert.equal(workGraph(state, 'run', 'answer').href, '#run/layout');
+  assert.equal(workGraph(state, 'run', 'layout').focus.tone, 'review');
+  reply.status = 'accepted';
+  assert.match(read().focus.detail, /accepted separately/);
+  const revised = { ...delivery().plan, id: 'next', recoveryOf: plan.id,
+    designSource: { runId: 'answer', direction: 'Focus', requestCaseId: plan.id } };
+  plan.continuedBy = revised.id;
+  state.cases.push(revised);
+  state.designRoutes = [{ domainId: 'site', id: reply.id, caseId: revised.id, status: 'linked' }];
+  const graph = workGraph(state, 'run', 'layout');
+  assert.equal(graph.focus.href, '#case/next');
+  assert.equal(graph.focus.key, 'approval');
+  assert.deepEqual(read(revised.id), { ...graph, source: '#case/next', view: '#graph/case/next' });
+  assert.deepEqual(graph.nodes.slice(0, 5).map(n => n.key), ['start', 'layout/check', 'question/plan', 'answer/check', 'brief']);
+  assert.equal(graphIndex(state).length, 1);
+  state.designRequests[0].domainId = 'unrelated';
+  assert.ok(!read().nodes.find(n => n.href === '#run/answer'));
+});
+
 test('a paused implementation points to the question while later changes stay gated', () => {
   const { state, plan, child, read } = delivery();
   plan.planApproval = { actionDigest: 'frozen' };

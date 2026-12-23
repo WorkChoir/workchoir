@@ -96,11 +96,25 @@ function summarize(graph, fallback) {
   return graph;
 }
 
-function phasedGraph(graph, plan, cases, history) {
+function appendQuestion(graph, question, key, links) {
+  const request = links.requests.get(question.id);
+  const run = links.runs.get(request?.runId);
+  const route = links.routes.get(run?.id);
+  const ready = run?.status === 'accepted' && route?.caseId;
+  const state = request?.status === 'blocked' || route?.status === 'blocked' ? block(request.message || route.message)
+    : !run ? status('active', 'Routing to Designer', question.designQuestion)
+    : run.status === 'accepted' && !ready && !route ? review('Design accepted separately. Open the response to start Developer planning.')
+    : done('Requested', question.designQuestion);
+  graph.nodes.push({ key: 'question/' + question.id, after: [key], role: 'Developer', title: 'Design question',
+    href: ref('case', question.id), ...state });
+  if (run) appendRun(graph, run, graph.nodes.at(-1).key, links.agents);
+}
+
+function phasedGraph(graph, plan, cases, history, links) {
   const { nodes } = graph;
   const changes = plan.design?.changes || [];
   const push = (key, role, title, state, extra = {}) => nodes.push({
-    key, role, title, after: nodes.length ? [nodes.at(-1).key] : [], href: graph.href, ...state, ...extra
+    key, role, title, after: nodes.length ? [nodes.at(-1).key] : [], href: ref('case', plan.id), ...state, ...extra
   });
   const first = history[0];
   const brief = cases.get(first.briefFrom);
@@ -108,9 +122,13 @@ function phasedGraph(graph, plan, cases, history) {
   const files = plan.contextBundle?.files || [];
   const prior = history.map(c => ({ href: ref('case', c.id), at: c.createdAt,
     label: c === plan ? 'Current' : nice(c.status) }));
-  push('brief', 'Start', original.issue?.number ? 'Issue #' + original.issue.number : 'Work brief',
-    done('Received', plan.planContext?.direction || plan.objective), { href: ref('case', original.id), at: original.createdAt,
+  push('brief', plan.designSource ? 'Developer' : 'Start', plan.designSource?.direction || (original.issue?.number ? 'Issue #' + original.issue.number : 'Work brief'),
+    done('Received', plan.planContext?.direction || plan.implementationGoal || plan.objective), { href: ref('case', original.id), at: original.createdAt,
       facts: files.map(f => f.path), attempts: prior });
+  if (plan.designQuestion && plan.status === 'waiting_answer') {
+    appendQuestion(graph, plan, 'brief', links);
+    return summarize(graph, status('active', 'Resuming', 'Waiting for the revised plan.'));
+  }
   const planning = plan.status === 'queued' ? queueState(plan) : attention.includes(plan.status) ? status('blocked', nice(plan.status), plan.error || 'Inspect the plan.')
     : status('active', nice(plan.status), 'Read-only planning is in progress.');
   push('research', 'Research', 'Source review', plan.research
@@ -138,9 +156,12 @@ function phasedGraph(graph, plan, cases, history) {
       if (state.label === 'Merged') merged++;
     }
     if (!child && i === merged && plan.status === 'implementing') state = status('active', 'Starting', gate);
+    const question = child?.designQuestion && child.status === 'waiting_answer' && state.tone === 'review';
+    if (question) state = { ...state, ...wait('The Designer needs to clarify this change.') };
     push('change-' + i, 'Change ' + (i + 1), change.title, state, {
       change, number: i + 1, planned: !child, gates: changeGates(child, state)
     });
+    if (question) appendQuestion(graph, child, 'change-' + i, links);
   }
   if (changes.length) graph.progress = merged + ' of ' + changes.length + ' merged';
   summarize(graph, plan.status === 'delivered'
@@ -184,7 +205,12 @@ function stepState(run, i, result) {
   if (i > run.stepIndex) return wait('The previous handoff must finish first.');
   if (run.status === 'waiting_answer') return status('review', 'Needs answer',
     result?.output?.openQuestions?.find(q => q.blocking)?.question || 'Answer the worker’s question to continue.');
-  if (run.status === 'waiting_review') return review('Inspect the workflow output and record your decision.');
+  if (run.status === 'waiting_review') {
+    const final = run.results?.at(-1)?.output;
+    return review(final?.openQuestions?.[0]?.question || (final?.artifacts?.length
+      ? 'Open the files in the final handoff and record your decision.'
+      : 'Review the written result and record your decision.'));
+  }
   if (run.status === 'accepted') return done('Accepted', 'The owner accepted this workflow output.');
   if (run.status === 'no_change') return done('No change', 'This worker reported no change. Remaining steps were skipped.');
   if (attention.includes(run.status)) return status('blocked', nice(run.status), run.error?.message || run.error || run.blockedReason || 'Inspect the workflow run.');
@@ -245,7 +271,11 @@ export function workGraph(state, kind, id) {
   const runs = index(scope(state.workflowRuns));
   const agents = index(scope(state.agents));
   const publications = index(scope(state.publications));
-  let c = kind === 'case' && latest(selected, cases);
+  const links = { agents, runs, routes: index(scope(state.designRoutes)),
+    requests: new Map(scope(state.designRequests).map(item => [item.caseId, item])) };
+  const origin = kind === 'run' && ([...cases.values()].find(item => !item.deliveryPart && item.designSource?.runId === id)
+    || cases.get([...links.requests.values()].find(item => item.runId === id)?.caseId));
+  let c = latest(kind === 'case' ? selected : origin, cases);
   if (kind === 'case' && !c) return null;
   if (c?.deliveryPart) {
     const parent = cases.get(c.deliveryPart.parentId);
@@ -257,7 +287,9 @@ export function workGraph(state, kind, id) {
     const derived = [...cases.values()].find(item => item.briefFrom === c.id && item.deliveryMode === 'phased');
     if (derived) c = latest(derived, cases) || c;
   }
-  let run = runs.get(kind === 'run' ? id : c.article?.runId || c.workflowRunId);
+  const history = c?.deliveryMode === 'phased' ? predecessors(c, cases) : [];
+  const firstDesign = history.find(item => item.designSource)?.designSource;
+  let run = runs.get(firstDesign?.runId || (kind === 'run' && !c ? id : c?.article?.runId || c?.workflowRunId));
   // A social workflow's input alone is never evidence of a parent.
   if (run) {
     const source = [...publications.values()].filter(receipt => receipt.state === 'published' &&
@@ -267,13 +299,25 @@ export function workGraph(state, kind, id) {
   const root = run || c;
   const graph = { title: root.title || root.definition?.name || 'Work graph', domainId: domain(root), nodes: [],
     href: ref(run ? 'run' : 'case', root.id), source: ref(kind, id), view: '#graph/' + kind + '/' + encodeURIComponent(id) };
-  if (c?.deliveryMode === 'phased') return phasedGraph(graph, c, cases, predecessors(c, cases));
+  if (!run && c?.deliveryMode === 'phased') return phasedGraph(graph, c, cases, history, links);
   const start = { key: 'start', role: 'Start', href: graph.href, after: [], at: root.createdAt,
     title: run?.scheduledOccurrence ? 'Scheduled run' : run ? 'Workflow request' : c.issue?.number ? 'Issue #' + c.issue.number : 'Work brief',
-    ...done('Received', run?.definition?.objective || c?.objective || graph.title) };
+    ...done('Received', run?.definition?.objective || c?.implementationGoal || c?.objective || graph.title) };
   graph.nodes.push(start);
   if (run) {
     const tail = appendRun(graph, run, start.key, agents);
+    if (history.length) {
+      const shown = new Set([run.id]);
+      for (const { designSource } of history) {
+        if (!designSource || shown.has(designSource.runId)) continue;
+        const prior = cases.get(designSource.requestCaseId);
+        if (prior?.designQuestion && links.requests.get(prior.id)?.runId === designSource.runId) {
+          appendQuestion(graph, prior, graph.nodes.at(-1).key, links);
+          shown.add(designSource.runId);
+        }
+      }
+      return phasedGraph(graph, c, cases, history, links);
+    }
     for (const item of cases.values()) {
       if (item.continuedBy || (item.article?.runId !== run.id && item.workflowRunId !== run.id)) continue;
       const source = item.sourceAttemptId && run.attempts?.find(attempt => attempt.id === item.sourceAttemptId);
@@ -285,6 +329,9 @@ export function workGraph(state, kind, id) {
       }
       appendCase(graph, item, cases, parent?.key || tail, publications, runs, agents);
     }
+  } else if (c.designQuestion && c.status === 'waiting_answer') {
+    appendQuestion(graph, c, start.key, links);
+    return summarize(graph, status('active', 'Resuming', 'Waiting for the revised plan.'));
   } else appendCase(graph, c, cases, start.key, publications, runs, agents);
   return summarize(graph, done(run?.status === 'no_change' ? 'No change' : 'Complete', 'All recorded steps have finished.'));
 }

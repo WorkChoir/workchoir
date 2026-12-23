@@ -10,6 +10,16 @@ WorkChoir lets a team define what it takes to finish a piece of work. A develope
 
 [Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
+## Set up a team
+
+Try these steps in [Home Lab](examples/home-lab/README.md) with no provider credentials.
+
+1. Choose **Create Domain → Software product**. [Preview the starter team](docs/starter-teams.md) and install a Product Manager, Designer and Developer as drafts. Add **Editorial** to the same Domain or start with **Blank**.
+2. Open **Team & tools** to see who can do what. [Assign a persona](docs/team-tools.md) to another Domain or inspect its separate tool permissions.
+3. In a sample Domain, open **Backlog → Sync sources**. Preview the sample tickets and confirm to see the board. [Connect your tracker](docs/backlog-sync.md) when you are ready.
+
+Installing a starter never activates an Agent or schedule. Real connections use [host configuration and explicit Domain choices](docs/platform.md#organization-settings).
+
 ## What’s new in 0.2.0
 
 Follow a [piece of work from design to delivery](https://workchoir.github.io/workchoir/workflows.html). Inspect the work graph to see which change needs a decision. A permanent thread keeps earlier attempts and merged changes together. Track an ongoing Goal, propose a Lesson for review and control how many Domains can use a model at once.
