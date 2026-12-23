@@ -39,6 +39,7 @@
     "playwright": "1.66.0"
   },
   "dependencies": {
+    "@napi-rs/canvas": "1.2.1",
     "@temporalio/activity": "1.28.0",
     "@temporalio/client": "1.28.0",
     "@temporalio/worker": "1.28.0",

@@ -523,14 +523,14 @@ test('a confirmed runtime exit frees capacity but a revoked Agent cannot contrib
   assert.equal(slot().status, 'idle');
 });
 
-test('successive guide requests dispose only their fresh attempts, preserving the approved provisioning environment', async t => {
+for (const specialist of [false, true]) test('successive ' + (specialist ? 'specialist' : 'guide') + ' requests dispose only their fresh attempts, preserving the approved provisioning environment', async t => {
   const expected = localModel({ kind: 'ask' });
   const { runtime, store, dataDir, resources, calls } = await sandboxFixture(t, {
     onDispatch: async (_vm, args) => writeFile(join(args[3], 'response.json'), JSON.stringify(expected)),
   });
   const domain = { id: domainId, name: 'Public bulletin', enabled: true, documentation: { model: 'codex' }, resources: [] };
   const domains = new DomainDirectory({ store, configured: [domain] });
-  const agent = store.create('agents', { ...validateAgentDraft(draft, { domain }), state: 'active' });
+  const agent = store.create('agents', { ...validateAgentDraft({ ...draft, guideOnly: !specialist }, { domain }), state: 'active' });
   const simulate = runtime.commandRun.bind(runtime);
   const removed = [];
   runtime.commandRun = async (args, options) => {
@@ -545,7 +545,7 @@ test('successive guide requests dispose only their fresh attempts, preserving th
   const provisioned = await provision({ runtime, agent });
   const model = documentationModel({ store, domains, runtime, capacity: new ExecutionCapacity(store), dataDir });
   for (const prompt of [question, 'What happens next?']) {
-    assert.deepEqual(await model({ domainId, kind: 'ask', prompt, schema: { type: 'object' } }), expected);
+    assert.deepEqual(await model({ domainId, ...(specialist && { specialist: agent.id }), kind: 'ask', prompt, schema: { type: 'object' } }), expected);
     assert.deepEqual([...resources.keys()], [provisioned.name]);
   }
   const attempts = store.list('environments').filter(item => item.kind === 'attempt');
@@ -704,11 +704,18 @@ test('HTTP guide refresh follows HEAD, gates local session writes and persists t
   assert.deepEqual(server.platformStore.listOutbox(), []);
 });
 
-async function missingGuideSandbox(t, missing = true) {
+test('a failed specialist chat start frees the slot only after Docker confirms absence', async t => {
+  const { slot, env } = await missingGuideSandbox(t, true, true);
+  assert.equal(env.discussion, true);
+  assert.equal(env.observedState, 'absent');
+  assert.equal(slot().status, 'idle');
+});
+
+async function missingGuideSandbox(t, missing = true, specialist = false) {
   const { runtime, store, dataDir, calls } = await sandboxFixture(t);
   const domain = { id: domainId, name: 'Public bulletin', enabled: true, documentation: { model: 'codex' }, resources: [] };
   const domains = new DomainDirectory({ store, configured: [domain] });
-  const agent = store.create('agents', { ...validateAgentDraft(draft, { domain }), state: 'active' });
+  const agent = store.create('agents', { ...validateAgentDraft({ ...draft, guideOnly: !specialist }, { domain }), state: 'active' });
   const parent = await provision({ runtime, agent });
   const capacity = new ExecutionCapacity(store);
   const model = documentationModel({ store, domains, runtime, capacity, dataDir });
@@ -727,7 +734,7 @@ async function missingGuideSandbox(t, missing = true) {
     if (args[0] === 'ls' && args[1] === '--json') return okay(inventory);
     return simulate(args, options);
   };
-  await assert.rejects(model({ domainId, kind: 'generate', prompt: question, schema: { type: 'object' } }), { code: 'guide_model_unavailable' });
+  await assert.rejects(model({ domainId, ...(specialist && { specialist: agent.id }), kind: specialist ? 'ask' : 'generate', prompt: question, schema: { type: 'object' } }), { code: 'guide_model_unavailable' });
   const env = store.list('environments').find(row => row.kind === 'attempt');
   assert.equal(env.name, created);
   return { runtime, store, capacity, env, calls, parent, inventory, absent, slot: () => store.get('workflowSlots', 'global') };

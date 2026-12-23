@@ -5,7 +5,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } fro
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { chromium } from 'playwright';
-import { AppError } from '../lib/store.mjs';
+import { AppError, digest } from '../lib/store.mjs';
+import { attachReviewImages, collectStepResult } from '../lib/workflow-engine.mjs';
 import { planDigest } from '../lib/delivery.mjs';
 import { createHomeLab } from '../examples/home-lab/server.mjs';
 import { createDemoRepository, runProcess } from '../lib/executor.mjs';
@@ -18,7 +19,7 @@ const first = 'An owner can review the latest proposal alongside its earlier ver
 const last = 'A manager can draft a short announcement after the published article has been independently verified.';
 const markdown = `---\ntitle: "${title}"\n---\n\n${first}\n\n${last}\n`;
 
-async function fixture(t) {
+async function fixture(t, options = {}) {
   // Close Chromium before the test server so a polling connection cannot stall teardown.
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -45,6 +46,12 @@ set -eu
 if [ "$1" = "--version" ]; then exit 0; fi
 request=$(cat)
 case "$request" in
+  *'Greet readers on the public homepage.'*)
+    echo "$@" | grep -q -- '--model example-codex -c model_reasoning_effort="high"'
+    echo run >> "$(dirname "$0")/selected-model"
+  ;;
+esac
+case "$request" in
   'SCOPE CHECK.'*)
     echo "$@" | grep -q 'sandbox read-only'
     case "$request" in
@@ -62,12 +69,18 @@ case "$request" in
     node -e '
       const schema = require(process.argv[1]);
       const allowed = schema.properties.sources.items.enum;
-      if (!schema.properties.attachments.items.enum.includes("spec.md")) process.exit(1);
+      const inputs = schema.properties.attachments.items.enum;
+      const decisions = inputs.filter(name => name.endsWith("/decision.json"));
+      if (!decisions.length && !inputs.includes("spec.md")) process.exit(1);
       const sources = ["greeting.mjs"];
       if (allowed.includes("themes/layout/README.md")) {
         sources.push(process.argv[2].includes("Use the pinned layout") ? "themes/layout/README.md" : "missing.html");
       }
       const result = {findings:"The greeting is not normalized. ".repeat(450) + "End of research ✓",sources,attachments:["spec.md"]};
+      if (decisions.length) {
+        result.attachments = decisions;
+        if (decisions.length === 1 && process.argv[2].includes("WORKCHOIR_DESIGN_NEEDED")) result.findings = "WORKCHOIR_DESIGN_NEEDED: Which header state?";
+      }
       console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text: JSON.stringify(result)}}));
     ' "$2" "$request"
     exit 0 ;;
@@ -103,6 +116,7 @@ ${markdown}POST
   process.env.PATH = root + delimiter + original;
   const configPath = join(root, 'config.json');
   const domain = { id: 'editorial', name: 'Editorial', repositoryPath: source, githubRepository: 'example-owner/site',
+    researchSources: [{ name: 'Public site', url: 'https://example.org/' }],
     publishing: { repositoryBindingId: 'primary', directory: 'content/posts', baseUrl: 'https://example.org/posts/' },
     release: { enabled: true } };
   await writeFile(configPath, JSON.stringify({ domains: [domain] }));
@@ -129,7 +143,7 @@ ${markdown}POST
     if (!remote.published) throw Object.assign(new Error('Article still offline.'), { statusCode: 404 });
     return { contentType: 'text/html', content: `<article><h1>${title}</h1><p>${first}</p><p>${last}</p></article>` };
   } });
-  app = await createHomeLab({ dataDir: join(root, 'data'), port: 0, configPath, releaseAdapters, readArticle });
+  app = await createHomeLab({ dataDir: join(root, 'data'), port: 0, configPath, releaseAdapters, readArticle, ...options });
   const { platformStore, domainAPI: { workflows } } = app;
   const capabilities = ['context.read', 'artifact.write'];
   const editor = { domainId: domain.id, state: 'active', name: 'Content manager', roleTemplateId: 'content-editor', capabilities };
@@ -148,7 +162,7 @@ ${markdown}POST
       result: { status: 'completed', artifacts: [], ...output } });
   }
   const proposal = summary => finish(run.id, { summary, topics: [{ title }] });
-  return { app, browser, remote, source, run, finish, proposal };
+  return { app, browser, remote, source, run, finish, proposal, root };
 }
 
 test('editorial review through local application, draft PR, publication and social review in Chromium', { timeout: 90_000 }, async t => {
@@ -393,6 +407,536 @@ test('phased Developer design approval creates one change at a time against the 
   assert.equal(remote.pushes, 1);
   assert.equal(remote.requests.length, 1);
   assert.deepEqual(errors, []);
+});
+
+test('owner review opens the right handoff, previews inert layouts and drafts a request without deciding', async t => {
+  const { app, browser, root, finish } = await fixture(t);
+  const { workflows } = app.domainAPI;
+  const capabilities = ['context.read', 'artifact.write'];
+  app.platformStore.create('agents', {
+    domainId: 'editorial', state: 'active', name: 'Lead Designer', roleTemplateId: 'content-editor', capabilities,
+  }, 'lead');
+  const draft = workflows.saveDraft({ domainId: 'editorial', name: 'First visit', objective: 'Design an accessible journey.',
+    steps: [
+      { id: 'research', agentId: 'editor', name: 'Research', capabilities },
+      { id: 'design', agentId: 'lead', name: 'Design', capabilities, outputContract: { mediaTypes: ['text/markdown', 'application/json', 'image/png'] } },
+      { id: 'review', name: 'Review', kind: 'owner-review' },
+    ] });
+  workflows.activate(draft.id, { expectedRevision: draft.revision, previewDigest: workflows.preview(draft.id).digest });
+  const run = workflows.start(draft.id, { idempotencyKey: 'design-review', dispatch: false });
+  async function file(name, mediaType, content) {
+    const sha256 = digest(content);
+    const ref = { id: 'artifact:' + sha256, sha256, name, size: Buffer.byteLength(content), domainId: 'editorial', mediaType };
+    const path = join(root, sha256);
+    await writeFile(path, content);
+    app.platformStore.create('workflowArtifacts', { ...ref, path }, ref.id);
+    return ref;
+  }
+  const earlier = await file('brief.md', 'text/markdown', 'Initial observation.');
+  const markdown = ['# Recommendation', 'Lead with **the reader**.', '<img src="/unexpected">', '![example](https://example.org/pixel)',
+    '## Annotated layouts', '```text', 'Desktop    |    Phone', '```', '## Decision', 'Discuss both.'].join('\n');
+  const brief = await file('brief.md', 'text/markdown', markdown);
+  const tokens = await file('tokens.json', 'application/json', '{"spacing":12}');
+  finish(run.id, { summary: 'Initial research.', artifacts: [earlier] });
+  finish(run.id, { summary: 'Propose two options.', artifacts: [brief, tokens], openQuestions: [{ question: 'Which direction?', blocking: false }] });
+  // Simulate an existing text-only review from before the Designer image requirement.
+  const agent = app.platformStore.get('agents', 'lead');
+  app.platformStore.put('agents', { ...agent, roleTemplateId: 'designer' }, agent.revision);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const writes = [];
+  page.on('request', r => { if (r.method() !== 'GET' || /unexpected|pixel/.test(r.url())) writes.push(r.url()); });
+  await page.goto(app.url + '/#run/' + encodeURIComponent(run.id));
+  const output = page.getByRole('region', { name: 'Workflow output' });
+  const reader = output.locator('.file-body');
+  const button = name => output.getByRole('button', { name, exact: true });
+  await reader.getByText('the reader', { exact: true }).waitFor();
+  assert.match(await output.innerText(), /Which direction\?/);
+  assert.match(await output.innerText(), /2 files in the final handoff.*No image mockups/);
+  assert.equal(await reader.locator('img, a').count(), 0);
+  await button('View layouts').click();
+  assert.equal(await output.getByLabel('Jump to section').inputValue(), '1');
+  assert.equal(await reader.locator('pre').textContent(), 'Desktop    |    Phone');
+  const [download] = await Promise.all([page.waitForEvent('download'), button('Download brief.md').click()]);
+  assert.equal(download.suggestedFilename(), 'brief.md');
+  assert.equal(await readFile(await download.path(), 'utf8'), markdown);
+  await button('brief.md').last().click();
+  await reader.getByText('Initial observation.').waitFor();
+  await button('tokens.json').click();
+  await reader.getByText(/"spacing": 12/).waitFor();
+  await button('Expand').click();
+  await page.getByRole('dialog').getByText(/"spacing": 12/).waitFor();
+  await page.keyboard.press('Escape');
+  await writeFile(join(root, brief.sha256), 'Changed after handoff.');
+  await button('brief.md').first().click();
+  await reader.getByRole('alert').waitFor();
+  assert.doesNotMatch(await reader.innerText(), /Changed after handoff/);
+  await writeFile(join(root, brief.sha256), markdown);
+  await button('Retry preview').click();
+  await reader.getByText('the reader', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await output.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button('Draft mockup request').click();
+  const note = page.getByLabel('Workflow review note');
+  assert.match(await note.inputValue(), /desktop and mobile mockups/);
+  assert.equal(await page.getByLabel('Restart rework from step').inputValue(), 'design');
+  await note.fill('Keep this comment');
+  await button('Draft mockup request').click();
+  assert.equal(await note.inputValue(), 'Keep this comment');
+  const before = workflows.getRun(run.id);
+  assert.equal(before.status, 'waiting_review');
+  const images = ['A', 'B'].flatMap(title => ['desktop', 'mobile'].map(viewport => ({ title, viewport, path: title + '-' + viewport + '.png' })));
+  for (const image of images) await page.screenshot({ path: join(root, image.path) });
+  const input = { store: app.platformStore, dataDir: join(root, 'data'), root, images, runId: run.id };
+  await assert.rejects(attachReviewImages({ ...input, expectedReviewDigest: 'obsolete' }), { code: 'stale_review' });
+  assert.equal(app.platformStore.list('reviewImages').length, 0);
+  await attachReviewImages({ ...input, expectedReviewDigest: before.reviewDigest });
+  await page.reload();
+  const gallery = output.getByRole('region', { name: 'Design previews' });
+  const previews = gallery.locator('img');
+  await previews.nth(3).waitFor();
+  await previews.evaluateAll(items => Promise.all(items.map(img => img.decode())));
+  assert.equal(await previews.count(), 4);
+  assert.doesNotMatch(await output.innerText(), /No image mockups|Draft mockup request/);
+  assert.match(await gallery.innerText(), /separate from the original handoff/);
+  assert.ok(await output.evaluate(node => node.scrollWidth <= node.clientWidth));
+  await button('Open B · Mobile').click();
+  await page.getByRole('dialog').getByRole('img', { name: 'B-mobile.png' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.ok(await output.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.deepEqual(workflows.getRun(run.id), before);
+  assert.deepEqual(writes, []);
+});
+
+test('an Ask waits behind a Guide, resumes without the page, and can retry a failure in place', async t => {
+  let calls = 0;
+  const { app, browser } = await fixture(t, { documentationModel: async () => {
+    calls++;
+    if (calls === 1) throw new AppError(409, 'guide_model_unavailable', 'Model offline');
+    return { reply: 'Check the production build.', question: '', recommendation: '', refs: [], goal: 'Confirm the live site',
+      decisions: [], terms: [], open: [], excluded: [], success: 'Verified production URL.', steps: [] };
+  } });
+  const held = app.capacity.acquire({ id: 'guide-generate-fictional', domainId: 'other' });
+  assert.ok(held);
+  const page = await browser.newPage({ viewport: { width: 390, height: 760 } });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(7500);
+  await page.goto(app.url + '/#ask/editorial/new?agent=editor&skill=grill-with-docs');
+  await page.getByLabel('Your message').fill('Review the live site. '.repeat(60));
+  await page.getByRole('button', { name: 'Start conversation' }).click();
+  await page.getByText('Message saved · Queued').waitFor();
+  assert.match(await page.locator('.talk-progress').innerText(), /Guide task/);
+  assert.equal(calls, 0);
+  const link = page.url();
+  await page.goto('about:blank');
+  app.capacity.release(held);
+  for (let i = 0; i < 80 && !calls; i++) await new Promise(resolve => setTimeout(resolve, 75));
+  assert.equal(calls, 1);
+  await page.goto(link);
+  const retry = page.getByRole('button', { name: 'Retry message' });
+  await retry.waitFor();
+  assert.ok((await retry.boundingBox()).y < 700);
+  await retry.click();
+  await page.getByText('Check the production build.').waitFor();
+  assert.equal(calls, 2);
+  assert.equal(await page.locator('.talk-user').count(), 1);
+  assert.equal(app.platformStore.list('conversations')[0].turns[0].skillId, 'grill-with-docs');
+  assert.equal(app.platformStore.list('workflowRuns').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('ask a specialist, import a Skill, follow up and save a manual plan separately from schedules', async t => {
+  const calls = [];
+  const { app, browser } = await fixture(t, { documentationModel: async request => {
+    calls.push(request);
+    return { reply: 'Compare the live revision with main.', question: 'Which URL?', recommendation: 'Production',
+      refs: [], goal: 'Confirm the right version', decisions: ['Keep URLs'], terms: [], open: [], excluded: [], success: 'Compare the live revision.',
+      steps: [{ title: 'Investigate', instructions: 'Verify the deployment', specialist: 1, skill: 'investigate' }] };
+  } });
+  const errors = [];
+  const page = await browser.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  page.setDefaultTimeout(7500);
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(app.url + '/#domain/editorial');
+  await page.getByRole('link', { name: 'Talk to Content manager' }).click();
+  await page.getByLabel('Your message').fill('My public site shows the previous build.');
+  await click('Start conversation');
+  await page.getByText('Which URL?', { exact: true }).waitFor();
+  await page.getByLabel('Your message').fill('Production');
+  await click('Send reply');
+  await page.getByText('Which URL?', { exact: true }).nth(1).waitFor();
+  assert.match(calls[1].prompt, /previous build/);
+  await page.reload();
+  await click('Review plan');
+  await click('Review with Developer');
+  const dialog = page.locator('#new-work-dialog');
+  assert.match(await dialog.getByLabel('Advisor brief').inputValue(), /Confirm the right version/);
+  const goal = dialog.getByLabel('Implementation goal');
+  assert.ok(await goal.isVisible());
+  assert.equal(await goal.evaluate(field => field.validity.valueMissing), true);
+  assert.equal(await dialog.getByLabel('Developer model').inputValue(), '');
+  assert.ok(await dialog.getByLabel('Reasoning effort').isDisabled());
+  await goal.fill('Render the current version on the public homepage.');
+  assert.equal(await goal.evaluate(field => field.validity.valid), true);
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await click('Review plan');
+  await page.getByLabel('Plan name').fill('Investigate stale site');
+  await click('Preview one-time workflow');
+  await page.getByText('PERMISSION PREVIEW').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Approve and run once' }).isDisabled(), true);
+  await click('Save as reusable draft');
+  await page.getByText('Saved draft').waitFor();
+  const download = page.waitForEvent('download');
+  await click('Download brief');
+  assert.match(await readFile(await (await download).path(), 'utf8'), /Investigate stale site[\s\S]+Owner review/);
+  const original = page.url();
+  await page.getByText('Ask a specialist about this plan').click();
+  await click('Prepare question');
+  await page.getByText(/Review this draft and add any/).waitFor();
+  assert.equal(await page.getByLabel('Talk to').inputValue(), 'manager');
+  assert.match(await page.getByLabel('Your message').inputValue(), /Keep URLs/);
+  assert.equal(calls.length, 2);
+  await page.goto(original);
+  assert.equal(app.platformStore.list('workflowRuns').length, 1);
+  assert.equal(app.platformStore.list('schedules').length, 0);
+  await page.getByText('Saved draft').click();
+  await page.getByText('Investigate stale site').first().waitFor();
+  await page.getByRole('link', { name: 'Scheduled automations' }).click();
+  await page.getByRole('heading', { name: 'Automations', exact: true }).waitFor();
+  assert.equal(await page.getByText('Investigate stale site').count(), 0);
+  await page.goto(app.url + '/#skills/editorial');
+  await click('Create or import Skill');
+  await page.getByLabel('Assign to Agent').selectOption('editor');
+  await page.getByLabel('Import SKILL.md').setInputFiles({ name: 'SKILL.md', mimeType: 'text/markdown',
+    buffer: Buffer.from('---\nname: build-check\n---\nCompare the approved build number.') });
+  await click('Add Skill');
+  await page.getByLabel('Included Skill').selectOption('grill-with-docs');
+  await click('Save Skill');
+  await page.getByRole('link', { name: 'Use build-check' }).click();
+  await page.getByLabel('Your message').fill('Please check this build');
+  await click('Start conversation');
+  await page.getByText('Which URL?', { exact: true }).waitFor();
+  assert.match(calls[2].prompt, /Compare the approved build number/);
+  assert.match(calls[2].prompt, /Record decisions/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.locator('html').evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  assert.deepEqual(errors, []);
+});
+
+test('Development Squad routes a selected design to planning and a missing detail back through owner review', { timeout: 45000 }, async t => {
+  const { app, browser, root, remote } = await fixture(t);
+  const { workflows } = app.domainAPI;
+  const capabilities = ['context.read', 'artifact.write'];
+  const platform = app.platformStore;
+  platform.create('agents', {
+    domainId: 'editorial', state: 'active', name: 'Designer', roleTemplateId: 'designer', capabilities
+  }, 'designer');
+  const draft = workflows.saveDraft({ domainId: 'editorial', name: 'Story', objective: 'Design the home page.',
+    steps: [
+      { id: 'draw', agentId: 'designer', name: 'Layout', capabilities,
+        outputContract: { mediaTypes: ['image/png', 'application/json'] } },
+      { id: 'review', name: 'Review', kind: 'owner-review' }
+    ] });
+  workflows.activate(draft.id, { expectedRevision: draft.revision, previewDigest: workflows.preview(draft.id).digest });
+  const start = idempotencyKey => workflows.start(draft.id, { idempotencyKey, dispatch: false });
+  async function draw(id, names) {
+    const { run, attempt } = workflows.claim(id);
+    const designs = names.map(title => {
+      const layout = { height: 450, background: '#FFFFFF', layers: [
+        { x: 0, y: 0, width: 240, height: 50, color: '#334433' },
+        { x: 10, y: 10, text: title, size: 20, color: '#FFFFFF' },
+        { x: 10, y: 70, text: 'First steps', size: 20, color: '#112211' }
+      ] };
+      return { title, desktop: layout, mobile: layout };
+    });
+    await writeFile(join(root, 'tokens.json'), JSON.stringify({ names }));
+    await writeFile(join(root, 'result.json'), JSON.stringify({ status: 'completed', summary: 'Use evidence.',
+      artifacts: [{ path: 'tokens.json', mediaType: 'application/json' }], designs }));
+    const result = await collectStepResult({ store: platform, artifactRoot: join(root, 'artifacts'), outputPath: root,
+      run, attempt, step: run.definition.steps[0] });
+    return workflows.handoff(id, { expectedRevision: run.revision, attemptId: attempt.id, result });
+  }
+  async function poll(find) {
+    for (let count = 0; count < 130; count++) {
+      const record = find();
+      if (record) return record;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    assert.fail(JSON.stringify([app.store.list().map(c => [c.status, c.error]), platform.list('designRequests'), platform.list('designRoutes')]));
+  }
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7500);
+  const go = id => page.goto(app.url + '/#run/' + encodeURIComponent(id));
+  const accept = () => page.getByRole('button', { name: 'Accept and start Developer planning' }).click();
+  const only = await draw(start('design-only').id, ['One']);
+  await go(only.id);
+  await page.getByRole('button', { name: 'Accept design only' }).click();
+  await poll(() => workflows.getRun(only.id).status === 'accepted');
+  assert.equal(app.store.list().length, 0);
+  const run = await draw(start('design-request').id, ['A', 'B']);
+  await go(run.id);
+  await page.getByLabel('Design for the Developer').selectOption({ label: 'A' });
+  await page.getByLabel('Workflow review note').fill('Keep both themes in the header.');
+  await accept();
+  const parent = await poll(() => app.store.list().find(c => c.status === 'waiting_answer'));
+  assert.equal(parent.designSource.direction, 'A');
+  assert.match(parent.objective, /Keep both themes in the header/);
+  assert.equal(parent.contextBundle.files.filter(f => f.path.endsWith('.png')).length, 2);
+  assert.ok(parent.contextBundle.files.every(f => !f.path.includes('proposal-2')));
+  assert.equal(parent.designQuestion, 'Which header state?');
+  const link = await poll(() => platform.list('designRequests').find(r => r.runId));
+  assert.equal(link.caseId, parent.id);
+  assert.equal(workflows.getRun(link.runId).input.question, parent.designQuestion);
+  assert.equal(app.store.list().length, 1);
+  const answer = await draw(link.runId, ['Focus state']);
+  await go(answer.id);
+  assert.equal(app.store.list().length, 1);
+  await page.getByLabel('Workflow review note').fill('Use a visible outline.');
+  await accept();
+  const next = await poll(() => app.store.list().find(c => c.status === 'design_review'));
+  assert.equal(next.recoveryOf, parent.id);
+  assert.match(next.objective, /Use a visible outline/);
+  assert.match(next.objective, /Keep both themes/);
+  assert.equal(next.contextBundle.files.filter(f => f.path.endsWith('tokens.json')).length, 2);
+  assert.equal(next.contextBundle.files.filter(f => f.path.endsWith('.png')).length, 4);
+  assert.equal(remote.pushes, 0);
+  assert.equal(app.store.list().length, 2);
+  for (const id of [answer.id, run.id]) {
+    await go(id);
+    const jump = page.getByRole('link', { name: 'Open Developer work' }).first();
+    await jump.waitFor();
+    assert.equal(await jump.getAttribute('href'), '#case/' + next.id);
+  }
+});
+
+test('Designer gallery shows both locally rendered JPEGs before the next Agent starts and through review', async t => {
+  const { app, browser, root, finish } = await fixture(t);
+  const { workflows } = app.domainAPI;
+  const capabilities = ['context.read', 'artifact.write'];
+  app.platformStore.create('agents', {
+    domainId: 'editorial', state: 'active', name: 'Designer', roleTemplateId: 'designer', capabilities,
+  }, 'designer');
+  const draft = workflows.saveDraft({ domainId: 'editorial', name: 'Story', objective: 'Design the home page.',
+    steps: [
+      { id: 'draw', agentId: 'designer', name: 'Layout', capabilities, outputContract: { mediaTypes: ['image/jpeg'] } },
+      { id: 'write', agentId: 'editor', name: 'Copy', capabilities },
+      { id: 'review', name: 'Review', kind: 'owner-review' },
+    ] });
+  workflows.activate(draft.id, { expectedRevision: draft.revision, previewDigest: workflows.preview(draft.id).digest });
+  const run = workflows.start(draft.id, { idempotencyKey: 'design-copy', dispatch: false });
+  const { run: active, attempt } = workflows.claim(run.id);
+  const layout = { height: 450, background: '#FFFFFF', layers: [
+    { x: 0, y: 0, width: 240, height: 50, color: '#334433' },
+    { x: 10, y: 10, text: 'Start here', size: 20, color: '#FFFFFF' },
+    { x: 10, y: 70, text: 'First steps', size: 20, color: '#112211' }
+  ] };
+  await writeFile(join(root, 'result.json'), JSON.stringify({ status: 'completed', summary: 'Lead with the story.',
+    designs: [{ title: 'Story first', desktop: layout, mobile: layout }] }));
+  const result = await collectStepResult({ store: app.platformStore, artifactRoot: join(root, 'artifacts'), outputPath: root,
+    run: active, attempt, step: active.definition.steps[0] });
+  workflows.handoff(run.id, { expectedRevision: active.revision, attemptId: attempt.id, result });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(app.url + '/#run/' + encodeURIComponent(run.id));
+  const images = page.getByRole('region', { name: 'Design previews' }).locator('img');
+  await images.nth(1).waitFor();
+  assert.deepEqual(await images.evaluateAll(items => Promise.all(items.map(async image => {
+    await image.decode();
+    return [image.naturalWidth, image.src.startsWith('data:image/jpeg')];
+  }))), [[1280, true], [390, true]]);
+  const waiting = finish(run.id, { summary: 'Copy ready.' });
+  await page.reload();
+  await images.nth(1).waitFor();
+  assert.equal(await images.count(), 2);
+  assert.equal(waiting.status, 'waiting_review');
+  workflows.review(run.id, { choice: 'rework', expectedRevision: waiting.revision, actionDigest: waiting.reviewDigest, targetStepId: 'draw' });
+  await page.reload();
+  await page.getByText('Agent handoffs and your decisions in order.', { exact: true }).waitFor();
+  assert.equal(await images.count(), 0);
+});
+
+test('owner review previews a saved image with the app content policy in place', async t => {
+  const { app, browser, root, finish } = await fixture(t);
+  const { workflows } = app.domainAPI;
+  const capabilities = ['context.read', 'artifact.write'];
+  const draft = workflows.saveDraft({ domainId: 'editorial', name: 'Image review', objective: 'Review a screenshot.',
+    steps: [
+      { id: 'preview', name: 'Preview', agentId: 'editor', capabilities, outputContract: { mediaTypes: ['image/png'] } },
+      { id: 'review', name: 'Review', kind: 'owner-review' },
+    ] });
+  workflows.activate(draft.id, { expectedRevision: draft.revision, previewDigest: workflows.preview(draft.id).digest });
+  const run = workflows.start(draft.id, { idempotencyKey: 'screenshot', dispatch: false });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(6000);
+  const path = join(root, 'mobile.png');
+  const bytes = await page.screenshot({ path });
+  const ref = { id: 'artifact:image', name: 'mobile.png', mediaType: 'image/png', domainId: 'editorial', size: bytes.length, sha256: digest(bytes) };
+  app.platformStore.create('workflowArtifacts', { ...ref, path }, ref.id);
+  finish(run.id, { summary: 'Mobile preview', artifacts: [ref] });
+  await page.goto(app.url + '/#run/' + encodeURIComponent(run.id));
+  const image = page.getByRole('img', { name: 'mobile.png' });
+  await image.waitFor();
+  assert.equal(await image.evaluate(node => node.naturalWidth), 390);
+  assert.ok(await image.evaluate(node => node.clientWidth < 390));
+});
+
+test('owner review distinguishes an empty handoff from files produced before rework', async t => {
+  const { app, browser, root, run, finish } = await fixture(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const file = join(root, 'notes.txt');
+  await writeFile(file, 'Old evidence');
+  const ref = { id: 'artifact:prior', name: 'old.md', mediaType: 'text/markdown', domainId: 'editorial', size: 12, sha256: digest('Old evidence') };
+  app.platformStore.create('workflowArtifacts', { ...ref, path: file }, ref.id);
+  finish(run.id, { summary: 'First version', artifacts: [ref] });
+  await page.goto(app.url + '/#run/' + encodeURIComponent(run.id));
+  const output = page.getByRole('region', { name: 'Workflow output' });
+  await output.getByText('Old evidence').waitFor();
+  await page.getByLabel('Workflow review note').fill('Revisit.');
+  await page.getByRole('button', { name: 'Request rework', exact: true }).click();
+  await page.locator('.workflow-results').getByText('Revisit.').waitFor();
+  finish(run.id, { summary: 'Revised conclusion.' });
+  await page.reload();
+  await output.getByText(/final step returned no files/i).waitFor();
+  assert.equal(await output.locator('.file-body').count(), 0);
+  assert.equal(await output.getByText('Draft mockup request').count(), 0);
+  await page.locator('.workflow-results').getByText(/Proposal · V1/).click();
+  await page.locator('.workflow-results').getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.getByRole('dialog').getByText('Old evidence').waitFor();
+});
+
+test('workflow outline previews an editable sequence, saves a manual draft and copies text only', async t => {
+  const { app, browser, finish } = await fixture(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read']);
+  const writes = [];
+  page.on('request', req => { if (req.method() === 'POST') writes.push(new URL(req.url()).pathname); });
+  await page.goto(app.url + '/#workflows');
+  await page.getByRole('button', { name: 'Paste workflow', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const action = name => dialog.getByRole('button', { name, exact: true });
+  const input = dialog.getByLabel('Workflow outline');
+  await action('Try example').click();
+  assert.equal(await dialog.locator('.workflow-sequence li').count(), 3);
+  const outline = [
+    '# Reader journey', 'Propose one improvement.', '', '## content manager | Discover',
+    'Trace the journey.', '### Acceptance', 'Report missing evidence.', '',
+    '## Social manager | Prepare a draft', 'Read the handoff.', '\\## A heading', '', '## Owner review',
+  ];
+  await input.fill(['```markdown', ...outline, '```'].join('\r\n'));
+  assert.deepEqual(await dialog.locator('.workflow-sequence strong').allTextContents(), ['Discover', 'Prepare a draft', 'Owner review']);
+  await action('Edit steps and permissions').click();
+  assert.equal(await dialog.getByLabel('Run weekly').isChecked(), false);
+  assert.equal(await dialog.getByLabel('Approved public sources').inputValue(), '');
+  assert.equal(await dialog.locator('.owner-review-step').count(), 1);
+  const steps = dialog.locator('.editable-step');
+  assert.equal(await steps.first().getByLabel('Assigned Agent').inputValue(), 'editor');
+  assert.equal(await steps.last().getByLabel('Assigned Agent').inputValue(), 'manager');
+  assert.equal(await steps.last().getByLabel('social.draft').isChecked(), false);
+  assert.equal(await steps.first().getByLabel('Instructions and acceptance').inputValue(), outline.slice(4, 7).join('\n'));
+  await steps.first().getByLabel('Step name').fill('Map the journey');
+  await steps.last().getByLabel('social.draft').check();
+  assert.deepEqual(writes, []);
+  await action('Preview permissions and plan').click();
+  await action('Keep draft and close').waitFor();
+  assert.equal(await action('Activate reviewed workflow').isEnabled(), true);
+  assert.deepEqual(writes, ['/api/domain-workflows/preview', '/api/domain-workflows']);
+  const workflow = app.platformStore.list('workflows').find(item => item.name === 'Reader journey');
+  assert.equal(workflow.status, 'draft');
+  assert.ok(!workflow.activeRevisionId && !workflow.draft.schedule);
+  assert.deepEqual(workflow.draft.steps.map(s => s.kind), ['agent', 'agent', 'owner-review']);
+  assert.ok(workflow.draft.steps.every(s => !s.repositoryBindingId));
+  assert.equal(workflow.draft.steps[1].instructions, 'Read the handoff.\n## A heading');
+  await action('Keep draft and close').click();
+  await page.locator('.workflow-card').filter({ hasText: 'Reader journey' }).getByText('Reuse steps').click();
+  await action('Copy outline').click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(copied, outline.slice(0, -2).join('\n').replace('content manager | Discover', 'Content manager | Map the journey'));
+  await action('Edit steps and permissions').click();
+  assert.equal(await steps.last().getByLabel('social.draft').isChecked(), false);
+  assert.equal(await steps.last().getByLabel('Instructions and acceptance').inputValue(), workflow.draft.steps[1].instructions);
+  assert.equal(writes.length, 2);
+
+  const { workflows } = app.domainAPI;
+  workflows.activate(workflow.id, { expectedRevision: workflow.revision, previewDigest: workflows.preview(workflow.id).digest });
+  const run = workflows.start(workflow.id, { idempotencyKey: 'outline-run', dispatch: false });
+  finish(run.id, { summary: 'A reader needs a clearer path.' });
+  finish(run.id, { summary: 'Propose a new navigation label.' });
+  const review = workflows.claim(run.id);
+  assert.equal(review.status, 'waiting_review');
+  assert.equal(review.run.results.length, 2);
+});
+
+test('workflow outline offers an explicit Domain source for the first research step only', async t => {
+  const { app, browser } = await fixture(t);
+  app.platformStore.create('agents', {
+    domainId: 'editorial', state: 'active', name: 'UX | Design', roleTemplateId: 'designer',
+    capabilities: ['context.read', 'artifact.write', 'research.read'],
+  }, 'designer');
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(app.url + '/#domain/editorial');
+  await page.getByRole('button', { name: 'Paste workflow', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const step = '## UX \\| Design | Map\nDocument the journey.\n';
+  await dialog.getByLabel('Workflow outline').fill('# Design\nExplore ideas.\n' + step.repeat(2));
+  const source = dialog.getByLabel('Public source for step 1');
+  assert.equal(await source.inputValue(), '');
+  await source.selectOption('https://example.org/');
+  await dialog.getByLabel('Workflow outline').fill('# Design\nTest ideas.\n' + step.repeat(2));
+  assert.equal(await source.inputValue(), 'https://example.org/');
+  await dialog.getByRole('button', { name: 'Edit steps and permissions' }).click();
+  assert.equal(await dialog.getByLabel('Approved public sources').inputValue(), 'https://example.org/');
+  const steps = dialog.locator('.editable-step');
+  assert.ok(await steps.first().getByLabel('research.read').isChecked());
+  assert.ok(!await steps.last().getByLabel('research.read').isChecked());
+  assert.ok(await steps.last().getByLabel('PNG mockup or screenshot').isChecked());
+  await dialog.getByRole('button', { name: 'Preview permissions and plan' }).click();
+  await dialog.getByRole('button', { name: 'Keep draft and close' }).click();
+  const { draft } = app.platformStore.list('workflows').find(item => item.name === 'Design');
+  assert.deepEqual(draft.sourcePolicy.urls, ['https://example.org/']);
+  assert.ok(draft.steps[0].capabilities.includes('research.read'));
+  assert.ok(!draft.steps[1].capabilities.includes('research.read'));
+});
+
+test('workflow outline flags invalid steps and requires explicit assignment for unavailable or ambiguous Agents', async t => {
+  const { app, browser } = await fixture(t);
+  const agent = { domainId: 'editorial', state: 'active', name: 'Content manager', roleTemplateId: 'content-editor', capabilities: ['context.read', 'artifact.write'] };
+  app.platformStore.create('agents', agent, 'second-editor');
+  app.platformStore.create('agents', { ...agent, name: 'Guide', guideOnly: true }, 'guide');
+  app.platformStore.create('agents', { ...agent, name: 'Inactive', state: 'draft' }, 'inactive');
+  app.platformStore.create('agents', { ...agent, name: 'Outside', domainId: 'another' }, 'foreign');
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(6000);
+  await page.goto(app.url + '/#workflows');
+  await page.getByRole('button', { name: 'Create workflow', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Paste workflow' }).click();
+  const input = dialog.getByLabel('Workflow outline');
+  const next = dialog.getByRole('button', { name: 'Edit steps and permissions' });
+  const header = '# Draft\nInvestigate.\n';
+  const step = '## Content manager | Inspect\nSummarize.\n';
+  for (const invalid of ['## No separator', step + '## Owner review\n' + step, step.repeat(12), '## Agent | Empty\n', step + '# Other\n']) {
+    await input.fill(header + invalid);
+    assert.ok(await next.isDisabled());
+    assert.ok(await dialog.locator('.form-error').isVisible());
+  }
+  await input.fill(header + step + ['Guide', 'Inactive', 'Outside', '<b>Unknown</b>'].map(name => '## ' + name + ' | Verify\nRead the handoff.').join('\n'));
+  assert.match(await dialog.locator('.outline-warning').innerText(), /Content manager, Guide, Inactive, Outside, <b>Unknown<\/b>/);
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.ok(await next.evaluate(button => button.getBoundingClientRect().bottom <= button.closest('dialog').getBoundingClientRect().bottom));
+  await next.click();
+  const choices = dialog.getByLabel('Assigned Agent');
+  assert.deepEqual(await choices.evaluateAll(items => items.map(s => s.value)), ['', '', '', '', '']);
+  assert.deepEqual((await choices.first().evaluate(s => Array.from(s.options, o => o.value))).sort(), ['', 'editor', 'manager', 'second-editor']);
+  await dialog.getByRole('button', { name: 'Preview permissions and plan' }).click();
+  assert.equal(app.platformStore.list('workflows').length, 1);
+  assert.ok(await choices.first().evaluate(s => !s.checkValidity()));
 });
 
 test('workflow creation starts manually and previews user-defined execution limits', async t => {

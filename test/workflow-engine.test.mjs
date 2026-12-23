@@ -14,10 +14,10 @@ async function fixture(t, options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'home-lab-engine-')); t.after(() => rm(dataDir, { recursive: true, force: true }));
   const store = new PlatformStore(join(dataDir, 'platform.sqlite')); t.after(() => store.close());
   store.create('domains', { name: 'Publishing', resources: [{ id: 'repository-a', kind: 'repository', enabled: true, repositoryPath: '/synthetic/repository', bindingDigest: 'approved-binding' }] }, 'domain-a');
-  store.create('agents', { domainId: 'domain-a', name: 'Writer', purpose: 'Prepare practical engineering proposals.', boundaries: 'Label uncertainty.', roleTemplateSnapshot: { purpose: 'Communicate evidence.', boundaries: 'Keep source attribution.' }, state: 'active', capabilities: ['artifact.write', 'context.read', 'research.read', 'code.prepare'] }, 'writer');
+  store.create('agents', { domainId: 'domain-a', name: 'Writer', purpose: 'Prepare practical engineering proposals.', boundaries: 'Label uncertainty.', roleTemplateSnapshot: { purpose: 'Communicate evidence.', boundaries: 'Keep source attribution.' }, state: 'active', ...(options.designer ? { roleTemplateId: 'custom', roleTemplateSnapshot: { baseRoleTemplateId: 'designer' } } : {}), capabilities: ['artifact.write', 'context.read', 'research.read', 'code.prepare'] }, 'writer');
   const service = new WorkflowService({ store });
   const record = service.saveDraft({ domainId: 'domain-a', name: 'Editorial', objective: 'Prepare reviewable content.', steps: [
-    { id: 'prepare', name: 'Prepare', agentId: 'writer', capabilities: ['context.read', 'artifact.write', ...(options.research ? ['research.read'] : []), ...(options.code ? ['code.prepare'] : [])], ...(options.code ? { repositoryBindingId: 'repository-a' } : {}), outputContract: { mediaTypes: ['text/markdown'], requiredFields: ['summary'] } },
+    { id: 'prepare', name: 'Prepare', agentId: 'writer', capabilities: ['context.read', 'artifact.write', ...(options.research ? ['research.read'] : []), ...(options.code ? ['code.prepare'] : [])], ...(options.code ? { repositoryBindingId: 'repository-a' } : {}), outputContract: { mediaTypes: options.designer ? ['text/markdown', 'image/png'] : ['text/markdown'], requiredFields: ['summary'] } },
     ...(options.steps === 2 ? [{ id: 'draft', name: 'Draft from evidence', agentId: 'writer', capabilities: ['context.read', 'artifact.write'], outputContract: { mediaTypes: ['text/markdown'], requiredFields: ['summary'] } }] : []),
     { id: 'review', name: 'Review', kind: 'owner-review' }
   ], ...(options.research ? { sourcePolicy: { urls: ['https://example.invalid/source'] } } : {}), ...(options.schedule ? { schedule: { cron: '30 9 * * 1', timezone: 'Europe/Madrid' } } : {}) });
@@ -29,6 +29,76 @@ const output = { status: 'completed', summary: 'A reviewable content proposal', 
 function writer(change = async () => {}) {
   return { async execute(agent, input) { await writeFile(join(input.outputPath, 'proposal.md'), '# Proposal\n\nSynthetic content.\n'); await writeFile(join(input.outputPath, 'result.json'), JSON.stringify(output)); await change(input); return { code: 0 }; } };
 }
+
+function proposedLayout(title, background = '#ffffff') {
+  function page(width) {
+    return { height: 900, background, layers: [
+      { x: 0, y: 0, width, height: 80, color: '#06361E' },
+      { x: 18, y: 22, text: title, weight: 600, size: 36, color: '#FFFFFF' },
+      { x: 20, y: 124, text: 'Read the story', size: 20, color: '#003344' }
+    ] };
+  }
+  return { title, desktop: page(1280), mobile: page(390) };
+}
+
+test('Designer proposals render distinct desktop and mobile images and bind them to the receipt', async t => {
+  const f = await fixture(t, { designer: true });
+  const definition = structuredClone(f.run.definition);
+  definition.steps[0].outputContract.mediaTypes = ['text/markdown'];
+  assert.ok(f.service.preview(definition).errors.some(e => e.code === 'designer_images_required'));
+  const runtime = writer(async input => {
+    assert.match(input.prompt, /Every proposed design needs actual desktop and phone images/);
+    const designs = [proposedLayout('Read first'), proposedLayout('Browse first', '#AAAAAA')];
+    await writeFile(join(input.outputPath, 'result.json'), JSON.stringify({ ...output, designs }));
+  });
+  const activities = createWorkflowActivities({ ...f, runtime });
+  const claim = activities.claimWorkflowStep(f.run.id);
+  const attemptId = claim.attempt.id;
+  assert.throws(() => f.service.handoff(f.run.id, { expectedRevision: claim.run.revision, attemptId,
+    result: { status: 'completed', summary: 'Only text', artifacts: [] } }), { code: 'designer_images_required' });
+  const waiting = await activities.executeWorkflowStep({ runId: f.run.id, attemptId });
+  assert.equal(waiting.status, 'waiting_review', waiting.error);
+  const receipt = waiting.results[0];
+  const images = receipt.output.artifacts.filter(a => a.design);
+  assert.deepEqual(images, f.store.get('designRenders', attemptId).designs);
+  assert.ok(receipt.evaluation.criteria.includes('rendered_mockups'));
+  assert.equal(new Set(images.map(image => image.sha256)).size, 4);
+  const { loadImage } = await import('@napi-rs/canvas');
+  for (const image of images) {
+    const file = f.store.get('workflowArtifacts', image.id);
+    const bitmap = await loadImage(await readFile(file.path));
+    assert.equal(bitmap.width, image.design.viewport === 'mobile' ? 390 : 1280);
+    assert.equal(bitmap.height, 900);
+    assert.equal(file.sha256, image.sha256);
+  }
+  assert.deepEqual(await activities.executeWorkflowStep({ runId: f.run.id, attemptId }), waiting);
+});
+
+test('Designer text alone and repeated layouts pause until a valid pair arrives on retry', async t => {
+  const f = await fixture(t, { designer: true });
+  const runId = f.run.id;
+  const repeated = proposedLayout('Copy');
+  for (const designs of [undefined, [repeated, { ...repeated, title: 'Duplicate' }], [proposedLayout('Revision')]]) {
+    const runtime = writer(async input => {
+      await writeFile(join(input.outputPath, 'result.json'), JSON.stringify({ ...output, designs }));
+    });
+    const activities = createWorkflowActivities({ ...f, runtime });
+    const attemptId = activities.claimWorkflowStep(runId).attempt.id;
+    const run = await activities.executeWorkflowStep({ runId, attemptId });
+    if (designs?.length === 1) {
+      assert.equal(run.status, 'waiting_review', run.error);
+      assert.equal(run.results.at(-1).output.artifacts.filter(a => a.design).length, 2);
+    } else {
+      assert.equal(run.status, 'waiting_answer', run.error);
+      assert.equal(run.stepIndex, 0);
+      assert.equal(f.store.list('designRenders').length, 0);
+      assert.equal(f.store.list('workflowArtifacts').filter(a => a.mediaType === 'image/png').length, 0);
+      const review = { expectedRevision: run.revision, actionDigest: run.reviewDigest };
+      assert.throws(() => f.service.review(runId, { ...review, choice: 'accept' }), { code: 'answer_required' });
+      f.service.review(runId, { ...review, choice: 'rework', note: 'Draw both views.' });
+    }
+  }
+});
 
 test('real activity boundary collects hashed artifacts and releases execution during owner review', async t => {
   const f = await fixture(t), activities = createWorkflowActivities({ ...f, runtime: writer() });
