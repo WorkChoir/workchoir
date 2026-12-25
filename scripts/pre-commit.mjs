@@ -9,6 +9,12 @@ function git(args) {
   if (result.error || result.status !== 0) throw new Error(result.stderr?.trim() || result.error?.message || 'Git inspection failed.');
   return result.stdout;
 }
+// Git hands a hook variables that name this repository, such as GIT_DIR and GIT_INDEX_FILE. The checks
+// above need them. Verification must not inherit them, or the test fixtures would act on this repository.
+function verificationEnv() {
+  const local = new Set(git(['rev-parse', '--local-env-vars']).split('\n').filter(Boolean));
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !local.has(key)));
+}
 try {
   const repository = await realpath(git(['rev-parse', '--show-toplevel']).trim());
   const path = `:(top)${relative(repository, root).split('\\').join('/')}`;
@@ -21,7 +27,7 @@ try {
     try { await access(join(root, 'node_modules/eslint/bin/eslint.js')); }
     catch { throw new Error('Home Lab verification needs its locked development dependencies. Run npm ci in the Home Lab directory, then retry.'); }
     console.log('Checking the staged Home Lab change with npm run verify.');
-    const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'verify'], { cwd: root, stdio: 'inherit' });
+    const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'verify'], { cwd: root, env: verificationEnv(), stdio: 'inherit' });
     if (result.error || result.status !== 0) process.exitCode = result.status || 1;
   }
 } catch (error) {
