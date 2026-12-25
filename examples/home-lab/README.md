@@ -12,6 +12,8 @@ The supported live role-worker path in this slice is **local Docker microVM with
 
 This is a single-user reference application with loopback access and SQLite business records, not a hosted multi-user service or the complete WorkChoir runtime. WorkChoir and Home Lab are available under the [Apache License 2.0](../../LICENSE).
 
+If your [Domains disappeared after a restart](../../docs/home-lab-upgrades.md#my-domains-are-missing), check which workspace the launcher opened before creating anything. For an unclear request, start with the [field guide](../../docs/field-guide.md).
+
 ## Start the demonstration
 
 Requirements: Node.js **22.13 or later** and Git. The demo and standalone preparation start without installed packages. Domain workflows require the locked dependencies and a configured Temporal service.
@@ -281,6 +283,8 @@ Original bytes are saved atomically with the work record and survive restart. Th
 The Codex adapter receives a separate read-only context directory, preserving relative paths and identifying the files as reference data. Uploaded instructions cannot grant new authority. Context is kept outside the checkout and is excluded from the prepared patch; its hashes are bound to review evidence and checked before review. Source files, text, documents and images can be attached. Interpretation of PDF, image, archive or other formats depends on the executor's available tools; Home Lab does not automatically extract or index them. The deterministic demo retains attachments but does not interpret their content.
 
 ## From an editorial proposal to a published article
+
+This path creates a **new** article. For an existing page, a different front matter format or a PR that merged while the site stayed stale, use the [publication evidence checklist and example Skill](../../docs/agent-handoffs.md#verify-the-result).
 
 For a Markdown publication, add a `publishing` object to the private Domain configuration. The repository must already be configured for standalone Development work. For a legacy repository use the binding ID `primary`. The directory and public URL map the same slug to a Markdown file and its production page.
 

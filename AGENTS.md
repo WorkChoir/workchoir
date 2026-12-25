@@ -2,6 +2,7 @@
 
 - **Platform** starts in `server.mjs` and `docs/platform.md`. Commands and checks live in `package.json` and `CONTRIBUTING.md`.
 - **Home Lab** starts in `examples/home-lab/README.md`. Its launcher, fixtures and web UI live under `examples/home-lab/`.
+- **Briefs, plan changes and publication checks** follow [agent handoffs](docs/agent-handoffs.md). For missing Domains or upgrades, see [Home Lab recovery](docs/home-lab-upgrades.md).
 - **Agent provisioning and isolation** are documented in `agent-runtime.md`.
 - **Scheduling and restart recovery** use the Temporal guide in `deployment/README.md`.
 - **Workflow contracts and handoffs** are defined in `lib/domain-workflows.mjs`. For dispatch and artifact collection, see `lib/workflow-engine.mjs`.
