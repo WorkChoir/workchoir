@@ -168,7 +168,7 @@ export function conversationPage(ui, domain, library) {
     const person = choose(people(), thread?.agentId || params.get('agent'), 'Talk to');
     const who = () => thread?.agentId || person.value;
     const method = choose(skillList(who()), last?.skillId || params.get('skill'), 'Skill');
-    const methodHint = hint('');
+    const methodHint = hint(''), destination = hint('');
     const tool = choose([], null, 'Read with this message');
     const toolField = setupField('Read with this message', tool, 'WorkChoir fetches the selected evidence once and saves it with your reply.');
     const tools = () => info.tools?.filter(t => t.agentId === who()) || [];
@@ -182,6 +182,8 @@ export function conversationPage(ui, domain, library) {
       const what = selected?.agentId ? 'Personal Skill · ' + name(who()) : selected?.instructions || '';
       methodHint.textContent = what + ' ' + (who() === 'advisor' ? 'Uses current, approved Guide passages.' :
         who() === 'local' ? 'Worksheet only. No model or tools.' : 'Uses this conversation and the Agent’s role. No access to the repository or Guide.');
+      destination.textContent = who() === 'local' ? 'Your message stays on this computer.' :
+        'Sending shares your message, this conversation and the context above with OpenAI through Codex. Saved conversations cannot be erased one at a time.';
     };
     person.onchange = () => { method.replaceChildren(...options(el, skillList(who()))); showTools(); directions(); };
     method.onchange = directions;
@@ -208,7 +210,7 @@ export function conversationPage(ui, domain, library) {
     }, 'primary', 'arrow');
     message.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send.click(); } };
     const composer = el('div', { class: 'talk-composer' },
-      actions(!thread && setupField('Talk to', person), setupField('Skill', method)), methodHint, toolField, message,
+      actions(!thread && setupField('Talk to', person), setupField('Skill', method)), methodHint, toolField, message, destination,
       !thread && params.has('from') && hint('Review this draft and add any missing details before sending. Only this message goes to the specialist.'),
       actions(hint('Sending starts a conversation. You review the plan before any work runs.'), send), !last?.error && notice);
     const messages = thread?.turns.map(t => el('section', { class: 'talk-turn' }, el('div', { class: 'talk-user talk-copy' }, t.message),

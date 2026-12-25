@@ -117,7 +117,7 @@ function sourceCard(c, source) {
         content.append(...cited(c, originals, domainId));
       }),
       !source.managed && source.kind !== 'summary' && actions('Remove', () => c.form('Remove source', source.name,
-        [c.dataNotice('Hide this source, its dependent answers and affected backlog entries. Previous records remain subject to retention rules.')],
+        [c.dataNotice('Hide this source, its dependent answers and affected backlog entries. Saved records stay in this workspace’s history. WorkChoir cannot erase a single source yet.')],
         'Remove source', async send => { await send('guide', 'remove', target(source)); }), 'quiet compact')),
     source.versions.length > 1 && el('details', {}, el('summary', {}, 'Version history'),
       [...source.versions].reverse().map(v => actions(date(v.createdAt) + ' · ' + versionLabel(v.version), () => openVersion(c, v.id)))),

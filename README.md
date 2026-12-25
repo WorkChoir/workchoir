@@ -10,7 +10,7 @@ Agents use **Skills** to approach a task and **capabilities** to determine what 
 
 [Home Lab](examples/home-lab/README.md) is the example web UI. The same local API can serve a different interface or run on its own.
 
-[Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
+[Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Data and privacy](docs/data-and-privacy.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
 ## What’s new in 0.3.0
 

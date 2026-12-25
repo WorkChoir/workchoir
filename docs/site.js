@@ -1,17 +1,25 @@
+const copyStatus = document.createElement('p');
+copyStatus.className = 'visually-hidden';
+copyStatus.setAttribute('role', 'status');
+document.body.append(copyStatus);
 for (const button of document.querySelectorAll('.copy')) {
   if (!navigator.clipboard) continue;
   button.hidden = false;
+  const name = button.parentElement.querySelector('code').textContent.trim().split('\n')[0];
+  button.setAttribute('aria-label', 'Copy ' + name);
   button.addEventListener('click', async () => {
     const code = button.parentElement.querySelector('code');
     try {
       await navigator.clipboard.writeText(code.textContent);
       button.textContent = 'Copied';
+      copyStatus.textContent = 'Copied ' + name;
     } catch {
       const selection = window.getSelection();
       selection.selectAllChildren(code);
       button.textContent = 'Selected';
+      copyStatus.textContent = 'Selected. Copy it with your keyboard.';
     }
-    setTimeout(() => { button.textContent = 'Copy'; }, 1800);
+    setTimeout(() => { button.textContent = 'Copy'; copyStatus.textContent = ''; }, 1800);
   });
 }
 const replies = document.querySelectorAll('[data-reply]');

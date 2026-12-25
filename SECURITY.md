@@ -12,5 +12,5 @@ Describe the affected revision, expected boundary, observed effect and a minimal
 
 - The HTTP session represents one local owner. Any trusted script served on the same origin can act as that owner. Keep loopback services private and serve only reviewed assets.
 - Treat repository files, uploaded text, URLs, tool output and generated suggestions as untrusted. Independently review changes and external effects. A citation proves which source was referenced, not that a statement is accurate.
-- Keep provider login, configuration, journals and backups outside version control. The local store retains history after a source is removed. Use synthetic data for demonstrations.
+- Keep provider login, configuration, journals and backups outside version control. The local store retains history after a source is removed. See [how to erase it](docs/data-and-privacy.md#erase-everything). Use synthetic data for demonstrations.
 - Review [worker isolation](agent-runtime.md) before enabling real agents and [coordinator deployment](deployment/README.md) before scheduling work. Report unexpected access to another Domain or actions outside a reviewed plan privately.

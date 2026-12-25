@@ -14,7 +14,7 @@
 .talk-composer:focus-within {border-color:#86a76d;box-shadow:0 0 0 3px #56783f0d}
 .talk-composer>textarea,.talk-page textarea,.talk-page input,.talk-page select,.talk-chain select {display:block;width:100%;min-width:0;max-width:100%;color:var(--ink);border:1px solid #cdd4c4;padding:11px 12px;border-radius:8px;background:#fff;line-height:1.5;resize:vertical}
 .talk-composer>textarea {font-size:16px;padding:16px;min-height:120px}
-.talk-composer>textarea::placeholder{color:#697464}
+.talk-composer>textarea::placeholder{color:#646f60}
 .talk-actions {justify-content:space-between}
 .talk-actions .form-field {flex:1 1 155px;min-width:0;margin:0}
 .talk-actions>.talk-hint {flex:2 1 215px}

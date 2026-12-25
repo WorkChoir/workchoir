@@ -48,7 +48,7 @@
 .wg-node[aria-pressed=true] { border-style: solid; border-color: var(--accent); outline: 2px solid var(--line); outline-offset: 2px; }
 .wg-node:hover { background: var(--wash); border-color: var(--accent); }
 .wg-node:focus-visible { outline: 3px solid #3068a1; outline-offset: 2px; }
-.wg-node-head { width: 100%; color: #596452; justify-content: space-between; font: 650 10px/1.3 var(--sans); letter-spacing: .08em; text-transform: uppercase; }
+.wg-node-head { width: 100%; color: #596452; justify-content: space-between; font: 650 11px/1.3 var(--sans); letter-spacing: .08em; text-transform: uppercase; }
 .wg-node-head > span:first-child { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .wg-count { gap: 3px; letter-spacing: normal; color: var(--accent); }
 .wg-node strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font: 600 13px/1.38 var(--sans); overflow: hidden; overflow-wrap: anywhere; }
