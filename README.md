@@ -100,6 +100,9 @@ Use **Workflows** for reusable steps on demand and **Automations** for weekly sc
 
 | Goal | Start here |
 | --- | --- |
+| Start with a symptom, follow a Case or find a missing decision | [Field guide](docs/field-guide.md) |
+| Pass on a design or verify what reached production | [Agent handoffs and publication Skill](docs/agent-handoffs.md) |
+| Recover missing Domains or switch releases | [Home Lab upgrades](docs/home-lab-upgrades.md) |
 | Ask an advisor, import a Skill or review a plan | [First workspace](examples/first-platform/README.md) and [Home Lab walkthrough](examples/home-lab/README.md#start-with-a-problem) |
 | Embed WorkChoir, add a UI or use HTTP | [Platform interface](docs/platform.md) and [server](server.mjs) |
 | Understand decisions, work and evidence | [Platform modules](lib/) |
