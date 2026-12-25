@@ -103,3 +103,38 @@ for (const nested of [true, false]) {
     assert.equal(failed.status, 7, failed.stderr);
   });
 }
+
+test('verification run by a commit in a linked worktree cannot change the real repository', async t => {
+  const { repository, app } = await fixture(t, false);
+  await writeFile(join(app, 'scripts/verify-fixture.mjs'), `import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+const directory = mkdtempSync(join(tmpdir(), 'hook-verify-'));
+const git = (...args) => execFileSync('git', args, { cwd: directory });
+git('init', '-q');
+git('config', 'core.bare', 'true');
+git('config', 'core.bare', 'false');
+git('config', 'fixture.marker', 'leaked');
+git('-c', 'user.name=Inner', '-c', 'user.email=inner@example.invalid', 'commit', '--allow-empty', '-qm', 'Inner fixture commit');
+rmSync(directory, { recursive: true, force: true });
+writeFileSync('verified.txt', 'checked');
+`);
+  git(repository, 'add', '--', app);
+  const identity = ['-c', 'user.name=Hook fixture', '-c', 'user.email=fixture@example.invalid'];
+  git(repository, ...identity, 'commit', '-qm', 'Fixture baseline');
+  const parent = await mkdtemp(join(tmpdir(), 'home-lab-worktree-'));
+  t.after(() => rm(parent, { recursive: true, force: true }));
+  const linked = join(parent, 'linked');
+  git(repository, 'worktree', 'add', '-q', '-b', 'linked', linked);
+  await mkdir(join(linked, 'node_modules/eslint/bin'), { recursive: true });
+  await writeFile(join(linked, 'node_modules/eslint/bin/eslint.js'), '');
+  await chmod(join(linked, '.githooks/pre-commit'), 0o755);
+  git(repository, 'config', '--local', 'core.hooksPath', '.githooks');
+  await writeFile(join(linked, 'source.mjs'), 'export const value = 1;\n');
+  git(linked, 'add', '--', 'source.mjs');
+  git(linked, ...identity, 'commit', '-qm', 'Reviewed change');
+  assert.equal(await readFile(join(linked, 'verified.txt'), 'utf8'), 'checked');
+  assert.equal(git(linked, 'log', '--format=%s'), 'Reviewed change\nFixture baseline');
+  assert.equal(run('git', ['config', '--local', '--get', 'fixture.marker'], repository).status, 1);
+});
