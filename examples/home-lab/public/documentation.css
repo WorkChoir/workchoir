@@ -8,7 +8,7 @@
 .doc-section .hub-copy,.doc-reader li,.doc-turn>.hub-copy{font:400 14px/1.65 var(--sans);color:#354735}
 .doc-reader ol{padding-left:22px}
 .doc-reader li{padding-left:4px;margin:6px 0}
-.doc-reader li::marker{font-weight:600;color:#5e8051}
+.doc-reader li::marker{font-weight:600;color:#557349}
 .doc-refs,.doc-transcript{margin:10px 0}
 .doc-refs summary,.doc-transcript summary{cursor:pointer;font:550 12px/1.4 var(--sans);color:#426332}
 .doc-refs[open]{width:100%}
@@ -34,7 +34,7 @@
 .doc-message i{grid-row:1;border-left:1.5px dashed #9cad91;justify-self:center}
 .doc-step{grid-row:1;position:relative;display:grid;justify-items:center;align-content:center;text-align:center;padding:15px calc(50% / var(--span)) 10px}
 .doc-step-label{background:#fffefa;color:#30462d;border-radius:6px;border:1px solid #d8e1cd;padding:6px 9px;white-space:normal;line-height:1.45;font-size:12px;max-width:38ch}
-.doc-step-label b{color:#628155;margin-right:6px;font-size:11px}
+.doc-step-label b{color:#58744c;margin-right:6px;font-size:11px}
 .doc-arrow{width:100%;border-bottom:1.5px solid #537442;position:relative;margin-top:8px}
 .doc-arrow::after{content:'';position:absolute;right:0;top:-4px;border:5px solid transparent;border-left:8px solid #537442;border-right:0}
 .doc-step.left .doc-arrow{transform:rotate(180deg)}
@@ -46,4 +46,4 @@
 .doc-chat[aria-busy=true] .guide-ask{background:#43563c}
 .doc-chat .hub-check{font-size:12px}
 .doc-transcript .hub-copy{margin:1px 0}
-@media(max-width:850px){.doc-network-grid{grid-template-columns:1fr;gap:0;padding:14px}.doc-neighbors{display:flex;flex-direction:column}.doc-neighbors:not(:empty){padding:8px 0}.doc-neighbor.in,.doc-neighbor.out{margin:4px 0}.doc-neighbor::after{display:none}.doc-neighbors:first-child:not(:empty)::after,.doc-neighbors:last-child:not(:empty)::before{content:'↓';font:22px/1 var(--sans);color:#54773e;text-align:center;padding:6px}.doc-refs .button{font-size:11px}.doc-reader .button{max-width:100%}}
+@media(max-width:850px){.doc-network-grid{grid-template-columns:1fr;gap:0;padding:14px}.doc-neighbors{display:flex;flex-direction:column}.doc-neighbors:not(:empty){padding:8px 0}.doc-neighbor.in,.doc-neighbor.out{margin:4px 0}.doc-neighbor::after{display:none}.doc-neighbors:first-child:not(:empty)::after,.doc-neighbors:last-child:not(:empty)::before{content:'↓';font:22px/1 var(--sans);color:#53753d;text-align:center;padding:6px}.doc-refs .button{font-size:11px}.doc-reader .button{max-width:100%}}

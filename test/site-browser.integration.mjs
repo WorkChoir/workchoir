@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { tutorial } from '../examples/first-platform/start.mjs';
+import { weakText } from './fixtures/contrast.mjs';
 
 test('the first platform tutorial reopens the same Idea on restart', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'workchoir-library-'));
@@ -50,9 +51,14 @@ test('public walkthroughs work from a Pages subdirectory on desktop and phone', 
         return { missing: missing.map(a => a.hash), overflow: doc.documentElement.scrollWidth > globalThis.innerWidth };
       });
       assert.deepEqual(issues, { missing: [], overflow: false });
+      assert.deepEqual(await page.evaluate(weakText), []);
+      const names = await page.locator('.copy').evaluateAll(buttons => buttons.map(b => b.getAttribute('aria-label')));
+      assert.equal(new Set(names).size, names.length);
+      assert.ok(await page.locator('#privacy').getByRole('link', { name: 'me@dolfo.codes' }).isVisible());
       const block = page.locator('.code').first();
       await block.getByRole('button', { name: 'Copy' }).click();
       await block.getByText('Copied', { exact: true }).waitFor();
+      assert.match(await page.locator('.visually-hidden[role=status]').textContent(), /^Copied /);
       assert.equal(await page.evaluate(() => globalThis.navigator.clipboard.readText()), await block.locator('code').textContent());
     }
     await page.goto(base);

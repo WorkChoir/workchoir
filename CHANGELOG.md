@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Text in Home Lab meets WCAG AA contrast on the screens the browser test covers, and no text is smaller than 11px. Each view has its own page title.
+- [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores, which services receive it and how to erase everything. The conversation composer says when a message goes to OpenAI.
+- Corrected the **Remove source** dialog. It referred to retention rules that do not exist.
+- The public site states its privacy practice and contact. Copy buttons have distinct names and announce their result.
+
 ## 0.3.0 · From a question to a verified outcome
 
 - Ask a Domain advisor or specialist, combine Skills, review a one-time plan or save a reusable Workflow. Try the [library example](examples/first-platform/README.md) without a provider account.

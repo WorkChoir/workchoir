@@ -12,6 +12,8 @@ The supported live role-worker path in this slice is **local Docker microVM with
 
 This is a single-user reference application with loopback access and SQLite business records, not a hosted multi-user service or the complete WorkChoir runtime. WorkChoir and Home Lab are available under the [Apache License 2.0](../../LICENSE).
 
+Before entering information about other people, read [what a workspace stores and who receives it](../../docs/data-and-privacy.md).
+
 If your [Domains disappeared after a restart](../../docs/home-lab-upgrades.md#my-domains-are-missing), check which workspace the launcher opened before creating anything. For an unclear request, start with the [field guide](../../docs/field-guide.md).
 
 ## Start the demonstration
