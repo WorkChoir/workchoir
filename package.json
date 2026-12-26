@@ -36,7 +36,7 @@
     "@temporalio/testing": "1.28.0",
     "eslint": "10.17.0",
     "espree": "11.2.0",
-    "globals": "17.15.0",
+    "globals": "17.15.1",
     "playwright": "1.66.0"
   },
   "dependencies": {
