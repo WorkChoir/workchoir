@@ -37,6 +37,7 @@ Data persists in `.home-lab/`, which is ignored by Git. Stop the server with Ctr
 Choose **Create Domain** from the portfolio. Choose **Software product** for a Product Manager, Designer and Developer, **Editorial** for a research and publishing team, or **Blank** to choose roles yourself. Review the [starter team](../../docs/starter-teams.md) and choose **Install drafts**. To add a second team to an existing Domain, open its overview and choose **Add starter team**.
 
 - In **Team & tools**, filter by Domain, inspect access, create a reusable persona or grant an individual tool. [Set up Vercel and remote MCP reads](../../docs/team-tools.md).
+- In **Organization settings**, [connect a Cookout board](../../docs/cookout.md) to post what waits on you to a shared channel.
 - In **Organization settings**, select **Set up a connection** for a provider and Domain. Adapt the configuration example on the host. **Edit default** suggests an interval for future previews. Existing schedules stay unchanged.
 - Choose **Backlog** beside a Domain, then **Sync sources**. Preview before you confirm. [Try the offline board or connect a tracker](../../docs/backlog-sync.md).
 - In **Ask an Agent**, describe a symptom to the Domain advisor or choose a specialist and Skill. Review the proposed steps before running once or saving a reusable workflow. Model sessions and workflow execution need their respective [runtime](../../agent-runtime.md) and [coordinator](../../deployment/README.md).

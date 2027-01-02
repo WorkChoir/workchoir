@@ -24,6 +24,8 @@ import { createCodePreparer } from './lib/workflow-code.mjs';
 import { captureSources } from './lib/research-sources.mjs';
 import { DomainAPI } from './lib/domain-api.mjs';
 import { handleStarterTeams } from './lib/starter-teams.mjs';
+import { CookoutBoard } from './lib/cookout.mjs';
+import { needsOwner, ownerItem } from './lib/owner-queue.mjs';
 import { Organization, readConnections } from './lib/organization.mjs';
 import { TeamTools } from './lib/team-tools.mjs';
 import { Planning } from './lib/planning.mjs';
@@ -97,6 +99,7 @@ function safeCase(record, store, capacity, compact = false) {
   }
   if (record.status === 'queued') publicRecord.queue = capacity.queueInfo(record);
   Object.assign(publicRecord, links);
+  publicRecord.needsOwner = needsOwner('case', publicRecord);
   if (!links.historyConflict && !links.continuedBy) {
     Object.assign(publicRecord, { canRecheck: canRecheck(record), recoveryOptions: recoveryOptions(record),
       canPlan: canPlan(record), revisionTarget: revisionTarget(record, store) });
@@ -315,7 +318,28 @@ export async function createWorkChoir(options = {}) {
       !c.article && !c.preparationMode?.includes('reapply') && (c.designSource?.rounds ?? 0) < 2 &&
       development.teams().some(team => team.domainId === c.projectId && team.repositoryBindingId === c.repositoryBindingId);
     await releases.recover();
-    const bootstrap = compact => activityIndex({ ...domainAPI.snapshot(), workflowEngine,
+    // Attach the owner's replies from the board to the record they are about.
+    const withReplies = (kind, records) => {
+      const notes = cookout.notes();
+      for (const record of records) {
+        const boardReplies = notes(kind + ':' + record.id, () => ownerItem(kind, record));
+        if (boardReplies) record.boardReplies = boardReplies;
+      }
+    };
+    const cookout = new CookoutBoard({ store: platformStore, domains, config: connections.boards, dataDir, fetch: options.boardFetch,
+      waiting: () => {
+        const agents = new Map(platformStore.list('agents').map(agent => [agent.id, agent.name]));
+        const { cases, workflowRuns } = activityIndex({ workflowRuns: platformStore.list('workflowRuns'),
+          cases: store.list().map(item => safeCase(item, store, capacity, true)) }, platformStore);
+        return [...cases.map(item => ownerItem('case', item)), ...workflowRuns.map(run => ownerItem('run', run, id => agents.get(id)))].filter(Boolean);
+      } });
+    const bootstrap = compact => {
+      const index = workspace(compact);
+      withReplies('case', index.cases);
+      withReplies('run', index.workflowRuns);
+      return index;
+    };
+    const workspace = compact => activityIndex({ ...domainAPI.snapshot(), workflowEngine,
       agentSkills: [...library, ...platformStore.list('skills')].map(({ id, name, agentId, domainId }) => ({ id, name, agentId, domainId })),
       developmentSquads: development.teams(), designRoutes: platformStore.list('designRoutes'), designRequests: platformStore.list('designRequests'), projects: domains.list().map(safeDomain),
       domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples,
@@ -370,6 +394,10 @@ export async function createWorkChoir(options = {}) {
         if (pathname === '/api/team') {
           if (request.method === 'GET') return json(response, 200, teamTools.view());
           if (request.method === 'POST') return json(response, 200, await teamTools.command(await body(request), request.headers['idempotency-key']));
+        }
+        if (pathname === '/api/board') {
+          if (request.method === 'GET') return json(response, 200, cookout.view());
+          if (request.method === 'POST') return json(response, 200, await cookout.command(await body(request)));
         }
         if (pathname === '/api/organization') {
           if (request.method === 'GET') return json(response, 200, organization.view());
@@ -583,6 +611,7 @@ export async function createWorkChoir(options = {}) {
           const [, id, action] = match;
           if (request.method === 'GET' && !action) {
             const detail = caseDetail(id, store, capacity);
+            withReplies('case', [detail]);
             activityIndex({ cases: [detail], workflowRuns: [] }, platformStore);
             json(response, 200, detail);
             return;
@@ -648,11 +677,16 @@ export async function createWorkChoir(options = {}) {
     const syncTimer = setInterval(scanDue, 60_000);
     syncTimer.unref();
     scanDue();
+    const checkBoard = () => { cookout.check().catch(() => console.error('Board check deferred. Inspect the local journal.')); };
+    const boardTimer = setInterval(checkBoard, 60_000);
+    boardTimer.unref();
+    checkBoard();
     return { server, store, platformStore, domains, domainAPI, persistent, capacity, executor, releases, planning, guide, documentation, dataDir, url: `http://127.0.0.1:${activePort}`, close: async () => {
       if (closing) return; closing = true;
       clearInterval(syncTimer);
+      clearInterval(boardTimer);
       clearInterval(conversationTimer);
-      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([planning.backlog.close(), temporal?.close(), editorial.close(), checkingGuide, writing, ...development.active.values()]);
+      clearInterval(deliveryTimer); clearInterval(guideTimer); clearInterval(relayTimer); await Promise.all([planning.backlog.close(), cookout.close(), temporal?.close(), editorial.close(), checkingGuide, writing, ...development.active.values()]);
       await Promise.all([executor.stop(), releases.stop()]); await new Promise(resolveClose => server.close(resolveClose));
       await Promise.allSettled([...conversations.pending.values()]);
       store.close(); platformStore.close(); await unlink(lockPath).catch(() => {});

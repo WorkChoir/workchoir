@@ -19,7 +19,8 @@ test('organization suggestions persist across restarts without sharing credentia
   await writeFile(configPath, JSON.stringify({ domains: [{ id: 'product', name: 'Product' }, { id: 'ops', name: 'Operations' }] }));
   const backlog = ['github-issues', 'github-projects', 'jira', 'markdown'].flatMap(p => connectionExample(p, 'product').backlog);
   const tools = ['vercel', 'mcp'].flatMap(p => connectionExample(p, 'product').tools);
-  await writeFile(path, JSON.stringify({ backlog, tools }));
+  const { boards } = connectionExample('cookout', 'product');
+  await writeFile(path, JSON.stringify({ backlog, tools, boards }));
   const start = async () => {
     app = await createWorkChoir({ dataDir: root, configPath, connections: await readConnections(undefined, path) });
     const { token } = await (await fetch(app.url + '/api/session')).json();

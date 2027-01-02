@@ -11,6 +11,12 @@
 .org-row .tag { justify-self: start; }
 .org-sample { white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 8px; padding: 16px; background: var(--rail); color: var(--paper); }
 .org-steps { display: grid; gap: 8px; padding-left: 18px; }
+.board-shared { display: grid; gap: 6px; padding-left: 18px; }
+.board-row { grid-template-columns: minmax(0, 1fr) 155px 145px; }
+.board-confirm { display: grid; gap: 14px; justify-items: start; }
+.board-reply { display: grid; gap: 8px; justify-items: start; margin-top: 14px; }
+.board-replies blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.board-reply + .board-reply { border-top: 1px solid var(--border); padding-top: 14px; }
 @media (max-width: 1030px) {
   .org-row { display: flex; flex-wrap: wrap; }
   .org-row > div { width: 100%; }
