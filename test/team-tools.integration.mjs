@@ -70,6 +70,7 @@ test('owner grants a deployment read, inspects evidence in Ask and carries it in
   assert.doesNotMatch(prompts[0], new RegExp(secret));
   await click('Review plan');
   await click('Review with Developer');
+  const conversation = page.url();
   const objective = await page.locator('#new-objective').inputValue();
   assert.match(objective, /blog\.example\.org/);
   assert.match(objective, /b{40}/);
@@ -91,5 +92,17 @@ test('owner grants a deployment read, inspects evidence in Ask and carries it in
   const draft = app.platformStore.list('agents').find(a => a.name === 'Release specialist');
   assert.equal(draft.state, 'draft');
   assert.equal(draft.domainId, 'hearth');
+  await page.goto(conversation);
+  await page.getByText('Tool access changed', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Review plan' }).count(), 0);
+  await page.getByLabel('Your message').fill('Review the new rollout checklist.');
+  await click('Send reply');
+  await click('Review plan');
+  assert.equal(await page.getByText(/Include the latest tool observation/).count(), 0);
+  await click('Review with Developer');
+  const fresh = await page.locator('#new-objective').inputValue();
+  assert.match(fresh, /Review the new rollout checklist/);
+  assert.doesNotMatch(fresh, /blog\.example\.org|What version is live|b{40}/);
+  assert.equal(app.store.list().length, 0);
   assert.deepEqual(errors, []);
 });

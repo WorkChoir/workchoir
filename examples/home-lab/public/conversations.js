@@ -143,10 +143,14 @@ export function conversationPage(ui, domain, library) {
         ['Outside this plan', answer.excluded]].map(([label, items]) => items.length ? el('div', {}, el('h4', {}, label), el('ul', {}, items.map(item => el('li', {}, item)))) : null),
       answer.success && el('p', {}, el('strong', {}, 'Evidence of success · '), answer.success));
   }
+  function currentTurns() {
+    return thread.turns.slice(Math.max(0, thread.turns.findLastIndex(t => t.contextReset)));
+  }
   function briefFor(answer) {
+    const first = currentTurns()[0];
     return thread.plan || {
-      name: thread.title, goal: answer.goal, success: answer.success, steps: answer.steps,
-      notes: [thread.turns[0].message, ...answer.decisions, ...answer.terms, ...answer.excluded.map(s => 'Out of scope · ' + s),
+      name: first.contextReset ? first.message.slice(0, 92) : thread.title, goal: answer.goal, success: answer.success, steps: answer.steps,
+      notes: [first.message, ...answer.decisions, ...answer.terms, ...answer.excluded.map(s => 'Out of scope · ' + s),
         ...answer.open.map(q => 'Unresolved · ' + q.question + (q.dependsOn ? ' (depends on ' + q.dependsOn + ')' : ''))].join('\n').slice(0, 6000)
     };
   }
@@ -176,7 +180,7 @@ export function conversationPage(ui, domain, library) {
       }, 'secondary compact')));
   }
   function chat(scrollToReply = false) {
-    const last = thread?.turns.at(-1), answer = last?.answer;
+    const last = thread?.turns.at(-1), answer = thread?.toolAccessChanged ? null : last?.answer;
     const person = choose(people(), thread?.agentId || params.get('agent'), 'Talk to');
     const who = () => thread?.agentId || person.value;
     const intent = choose([['plan','Plan'], ['answer','Answer'], ['prepare','Prepare change']], last?.intent || params.get('intent'), 'Intent');
@@ -204,11 +208,11 @@ export function conversationPage(ui, domain, library) {
       const selected = info.skills.find(s => s.id === method.value);
       const what = selected?.agentId ? 'Personal Skill · ' + name(who()) : selected?.instructions || '';
       methodHint.textContent = what + ' ' + (who() === 'advisor' ? 'Uses current, approved Guide passages.' :
-        who() === 'local' ? 'Worksheet only. No model or tools.' : 'Uses this conversation and the Agent’s role. No access to the repository or Guide.');
+        who() === 'local' ? 'Worksheet only. No model or tools.' : thread?.toolAccessChanged ? 'Only the new question, selected context and Agent role will be shared.' : 'Uses this conversation and the Agent’s role. No access to the repository or Guide.');
       const provider = team.find(a => a.id === who())?.provider === 'claude'
         ? 'Anthropic through Claude Code (API charges may apply)' : 'OpenAI through Codex';
       destination.textContent = who() === 'local' ? 'Your message stays on this computer.' :
-        'Sending shares your message, this conversation and the context above with ' + provider + '. Saved conversations cannot be erased one at a time.';
+        (thread?.toolAccessChanged ? 'Sending shares the new question and selected context with ' : 'Sending shares your message, this conversation and the context above with ') + provider + '. Saved conversations cannot be erased one at a time.';
     };
     person.onchange = () => { method.replaceChildren(...options(el, skillList(who()))); showTools(); directions(); };
     method.onchange = directions;
@@ -297,7 +301,10 @@ export function conversationPage(ui, domain, library) {
     const panel = (label, detail, controls, failed = false) => el('div', {
       class: 'talk-progress' + (failed ? ' needs-attention' : ''), role: failed ? 'alert' : 'status'
     }, el('div', {}, el('strong', {}, label), hint(detail)), controls);
-    const progress = !thread ? null : last.error
+    const progress = !thread ? null : thread.toolAccessChanged && !pending(last)
+      ? panel('Tool access changed', thread.runId ? 'This history is available for review only.' :
+        'Earlier messages remain here for review. Send a new question to start with fresh context.', null, true)
+      : last.error
       ? panel(thread.changed ? 'Guide sources changed' : last.state === 'cancelled' ? 'Question cancelled' : 'No reply received',
         last.error, thread.changed ? button('Use message in new chat', () => {
           const next = '#ask/' + id + '/new?' + new URLSearchParams({ agent: thread.agentId, skill: last.skillId, type: last.workType || 'diagnose' });
@@ -330,7 +337,7 @@ export function conversationPage(ui, domain, library) {
       thread?.changed && thread.runId && el('a', { class: 'text-link', href: '#run/' + encodeURIComponent(thread.runId) }, 'Open one-time run'),
       messages, !thread && el('div', { class: 'talk-starters' }, starters.map((s, i) => button(s, () => {
         message.value = s; method.value = ['investigate', 'grill-with-docs', 'wayfinder'][i]; directions(); message.oninput(); message.focus();
-      }, 'quiet compact'))), !thread?.changed && !pending(last) && !thread?.runId && composer, outline), history()));
+      }, 'quiet compact'))), (!thread?.changed || thread.toolAccessChanged) && !pending(last) && !thread?.runId && composer, outline), history()));
     if (scrollToReply === true && progress) progress.scrollIntoView({ block: 'start' });
   }
 
@@ -372,7 +379,7 @@ export function conversationPage(ui, domain, library) {
       try { confirmPlan(input, await post('preview', input)); }
       catch (e) { notice.replaceChildren(errorPanel(e)); } finally { preview.disabled = false; }
     }, 'primary');
-    const evidence = thread.turns.findLast(t => t.toolEvidence)?.toolEvidence;
+    const evidence = currentTurns().findLast(t => t.toolEvidence)?.toolEvidence;
     const include = el('input', { type: 'checkbox', checked: true });
     const developer = domain.enabled && domain.resources?.some(r => r.kind === 'repository' && r.enabled) &&
       button('Review with Developer', () => {

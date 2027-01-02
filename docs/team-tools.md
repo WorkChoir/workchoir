@@ -90,7 +90,7 @@ Add an object to the host’s `tools` array for each approved subject. Give it a
 
 Choose **Review intake** for an authorized Linear issue or Slack mention. Inspect the proposed question and selected tool before sending. **Resume intake** leads back to the same conversation for that subject. WorkChoir reads on demand. It never establishes a webhook, posts an acknowledgement, scans a channel or writes back. Use **Read with this message** for other supported reads.
 
-An unavailable, ambiguous or out-of-scope response cannot prove an outcome. Record separate manual evidence of tester availability or downstream search visibility. The adapters use fixed queries, accept a bounded selection of scalar values and truncate long text. Tool results may be shared with the selected model and saved with the conversation. Revoke a grant to block future reads. Historical records remain in the local journal. See [the fixture suite](../test/evidence-providers.test.mjs) for example responses. These tests use no live credentials.
+An unavailable, ambiguous or out-of-scope response cannot prove an outcome. Record separate manual evidence of tester availability or downstream search visibility. The adapters use fixed queries, accept a bounded selection of scalar values and truncate long text. Tool results may be shared with the selected model and saved with the conversation. Revoke a grant to block future reads. Earlier answers remain in local history. If a conversation depended on that grant, send a new question to resume with fresh context before preparing another handoff. See [the fixture suite](../test/evidence-providers.test.mjs) for example responses. These tests use no live credentials.
 
 ### Connect a remote MCP service
 

@@ -228,3 +228,81 @@ test('a remote task status is evidence only and cannot start intake', t => {
   assert.equal(calls.length, 0);
   assert.deepEqual(store.list('conversations'), []);
 });
+
+test('revoking a read also isolates summaries and handoffs across restart while preserving owner history', async t => {
+  const { team, grant, store, domains, calls } = fixture(t, cases.find(c => c.kind === 'linear'));
+  grant();
+  const [tool] = team.choices('journal');
+  const prompts = [];
+  const model = async ({ prompt }) => {
+    prompts.push(prompt);
+    return { reply: prompt.includes(issue.title) ? issue.title : 'Fresh answer', question: '', recommendation: '', refs: [],
+      goal: 'Confirm status', decisions: [], terms: [], open: [], excluded: [], success: 'Review complete', steps: [] };
+  };
+  const open = () => new Conversations({ store, domains, teamTools: team, model });
+  let service = open();
+  const ask = (message, more = {}) => service.execute('journal', 'send', {
+    agentId: tool.agentId, skillId: 'investigate', intent: 'answer', message, ...more
+  }, crypto.randomUUID());
+  const view = id => service.view('journal', id);
+  const follow = id => ({ id, expectedRevision: view(id).revision });
+  const first = ask('Check the title', { tool });
+  await service.pending.get(first.id);
+  ask('Summarize', follow(first.id));
+  await service.pending.get(first.id);
+  assert.equal(view(first.id).turns[1].answer.reply, issue.title);
+  const from = { from: first.id, fromRevision: view(first.id).revision };
+  const handoff = ask(issue.title, { ...from, agentId: 'local' });
+  await service.pending.get(handoff.id);
+  grant('revoke');
+  grant();
+  service = open();
+  assert.ok(view(first.id).toolAccessChanged);
+  assert.ok(view(handoff.id).toolAccessChanged);
+  assert.throws(() => ask('Review this', from), { status: 409 });
+  assert.throws(() => ask('Review this', { from: handoff.id, fromRevision: view(handoff.id).revision }), { status: 409 });
+  assert.throws(() => service.execute('journal', 'resolve', follow(first.id), crypto.randomUUID()), { status: 409 });
+  ask('Change the framework', follow(first.id));
+  await service.pending.get(first.id);
+  assert.ok(!prompts.at(-1).includes(issue.title));
+  const history = view(first.id);
+  assert.equal(history.turns[0].toolEvidence.values.title, issue.title);
+  assert.equal(history.turns[1].answer.reply, issue.title);
+  assert.equal(history.turns[2].contextReset, true);
+  assert.equal(history.turns[2].direction, undefined);
+  assert.ok(!history.changed);
+  service = open();
+  ask('Continue', follow(first.id));
+  await service.pending.get(first.id);
+  assert.match(prompts.at(-1), /Fresh answer/);
+  assert.ok(!prompts.at(-1).includes(issue.title));
+  assert.equal(calls.length, 1);
+});
+
+test('a summary cannot return or pass on evidence revoked during its model call', async t => {
+  const { team, grant, store, domains } = fixture(t, cases.find(c => c.kind === 'linear'));
+  grant();
+  const [tool] = team.choices('journal');
+  let calls = 0;
+  const model = async ({ prompt }) => {
+    if (++calls === 2) {
+      assert.ok(prompt.includes(issue.title));
+      grant('revoke');
+    }
+    return { reply: issue.title, question: '', recommendation: '', refs: [], goal: 'Confirm status',
+      decisions: [], terms: [], open: [], excluded: [], success: 'Review complete', steps: [] };
+  };
+  const service = new Conversations({ store, domains, teamTools: team, model });
+  const send = more => service.execute('journal', 'send', { agentId: tool.agentId, skillId: 'investigate',
+    message: 'Summarize', ...more }, crypto.randomUUID());
+  const { id } = send({ tool });
+  await service.pending.get(id);
+  send({ id, expectedRevision: service.view('journal', id).revision });
+  await service.pending.get(id);
+  const latest = service.view('journal', id);
+  assert.equal(latest.turns[1].state, 'failed');
+  assert.match(latest.turns[1].error, /access changed/);
+  assert.equal(latest.turns[1].answer, undefined);
+  assert.throws(() => send({ from: id, fromRevision: latest.revision }), { status: 409 });
+  assert.equal(calls, 2);
+});

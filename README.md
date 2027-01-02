@@ -12,11 +12,13 @@ Agents use **Skills** to approach a task and **capabilities** to determine what 
 
 [Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Data and privacy](docs/data-and-privacy.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
-## Try the current source
+## What’s new in 0.5.0
 
 Open [Guided setup](docs/guided-setup.md) and try the stale homepage sample without accounts. Choose a job, rehearse a specialist and follow [a request through verification](docs/verified-work.md). **Needs me** shows outstanding decisions across Domains. [Outcome checks](docs/outcome-checks.md) separate a successful build, a production rollout and what someone can see.
 
-## What’s new in 0.3.0
+See what waits on you without opening Home Lab. [Connect a Cookout board](docs/cookout.md) and each pending decision gets its own thread. Your replies come back as notes, and every decision stays in Home Lab. If a canceled Case leaves its worker slot held, [release it from Workers](examples/home-lab/README.md#release-a-held-worker). [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores and who receives it.
+
+## Start with a question
 
 Try a [conversation and a Skill](examples/first-platform/README.md) with no model account. Install an editable starter team and preview tickets from a tracker before you import them. [Follow a Case](https://workchoir.github.io/workchoir/workflows.html) through verified merges and an owner check of the outcome. [When work needs attention](examples/home-lab/README.md#when-work-needs-attention), Home Lab explains what can safely resume.
 
