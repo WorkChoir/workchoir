@@ -189,7 +189,7 @@ export async function reviewSocialDrafts({ dataDir, journal, cases, caseId }) {
       assert.equal(context.input.article.url, url);
       assert.ok(context.input.article.text.includes(last));
       await writeFile(join(input.outputPath, 'result.json'), JSON.stringify({ status: 'completed', summary: 'Drafts ready', socialDrafts }));
-      return { code: 0 };
+      return { code: 0, executionStopped: true };
     },
   } });
   const claim = activities.claimWorkflowStep(runId);

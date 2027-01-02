@@ -105,6 +105,16 @@ export function workersPage(ui) {
       () => api('/api/capacity', { method:'POST', headers:{ 'Idempotency-Key':key },
         body: JSON.stringify({ action:'stop', expectedRevision:policy.revision, reservations:reservations.map(({ id, revision }) => ({ id, revision })) }) }));
   }
+  function release(item) {
+    const key = crypto.randomUUID();
+    simpleSetup('Release worker', 'WorkChoir checks that the recorded process has ended. It cannot find a process that left that group. A leftover worker could overlap with the next one.',
+      [el('label', { class:'hub-check' }, el('input', { type:'checkbox', required:true }), 'I looked for leftover Codex processes and none are running')],
+      'Release worker', async () => {
+        await api('/api/capacity/release', { method:'POST', headers:{ 'Idempotency-Key':key },
+          body: JSON.stringify({ slotId:item.id, revision:item.revision, confirmed:true }) });
+        ui.toast('Worker released. Queued work can start.');
+      });
+  }
   const link = (kind,id,label) => el('a', { class:'text-link', href:'#' + kind + '/' + encodeURIComponent(id) }, label);
   const title = id => projectFor(id)?.name || 'Shared installation';
   const date = value => value && new Date(value).toLocaleString();
@@ -117,6 +127,7 @@ export function workersPage(ui) {
       c ? link('case', c.id, c.title) : run ? link('run', run.id, run.definition.name) : el('strong', {}, item.kind || 'Worker'),
       el('p', {}, 'Reserved ' + (date(item.startedAt) || 'before restart') + ' · Deadline ' + (date(item.deadline) || 'unknown')),
       uncertain && el('p', {}, item.reason || 'Verify termination before reuse. A timeout cannot release this reservation.'),
+      item.canRelease && button('Release worker', () => release(item), 'secondary compact'),
       item.canCheck && button('Check worker', async event => {
         const check = event.currentTarget;
         check.disabled = true;

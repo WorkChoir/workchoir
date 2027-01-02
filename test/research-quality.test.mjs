@@ -73,7 +73,7 @@ async function fixture(t) {
     const run = service.start(workflow.id, { idempotencyKey: 'fixture-run-' + (++count) });
     const runtime = { async execute(_agent, input) {
       await writeFile(join(input.outputPath, 'result.json'), JSON.stringify(result));
-      return { code: 0 };
+      return { code: 0, executionStopped: true };
     } };
     const activities = createWorkflowActivities({ service, dataDir, sourceCapture: async () => captured, runtime });
     const claim = activities.claimWorkflowStep(run.id);

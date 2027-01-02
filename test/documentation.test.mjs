@@ -526,6 +526,7 @@ test('a Guide interrupted before its first runtime call retires only that reserv
   await assert.rejects(lost, { code: 'stale_worker' });
   assert.deepEqual(slot(), replacement);
   assert.equal(store.get('chatAttempts', old.attemptId).state, 'unused');
+  reopened.recordLaunch(replacement);
   const legacy = new ExecutionCapacity(store);
   assert.equal(legacy.occupied()[0].status, 'reconciliation_required');
   assert.equal(legacy.queueInfo().canCheck, false);

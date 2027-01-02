@@ -140,6 +140,7 @@
     "lib/tickets.mjs",
     "lib/trace.mjs",
     "lib/work-threads.mjs",
+    "lib/worker-process.mjs",
     "lib/workflow-code.mjs",
     "lib/workflow-engine.mjs",
     "package-lock.json",
@@ -233,6 +234,7 @@
     "test/tutorial-browser.integration.mjs",
     "test/tutorial.test.mjs",
     "test/work-graph.test.mjs",
+    "test/workers.integration.mjs",
     "test/workflow-code.test.mjs",
     "test/workflow-engine.test.mjs"
   ]
