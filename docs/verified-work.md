@@ -57,7 +57,7 @@ Select an Idea, start a Lifecycle Case and open the relevant Stage. Create two r
 
 ## Transfer a review
 
-At the bottom of **Needs me**, expand **Transfer redacted history**. Choose a Domain and root record, then **Export history**. On the destination installation select the destination Domain, load the JSON and choose **Import as read-only**. Open the history to follow the numbered relationships. Importing the same file again in that Domain reuses the saved copy.
+At the bottom of **Needs me**, expand **Transfer redacted history**. Choose a Domain and root record, then **Export history**. The selected record becomes record 1. Reopening the panel keeps that selection. After switching Domains, check the selected record again. On the destination installation select the destination Domain, load the JSON and choose **Import as read-only**. Open the history to follow the numbered relationships. Importing the same file again in that Domain reuses the saved copy.
 
 The `workchoir.history/v1` file carries revision numbers, record kinds, status groups, historical decision flags, required check states, relationship indices and available artifact fingerprints. It excludes user-authored text, file contents, source paths, provider details, original IDs and authority. The checksum detects accidental changes. It cannot authenticate the exporter or prove the original work occurred. Check the sender separately. The importer accepts at most 500 reachable records and validates structure and size. Retain the original installation for the full audit trail.
 

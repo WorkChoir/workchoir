@@ -355,7 +355,17 @@ test('redacted history transfers linked revisions across installations and remai
     return page;
   };
   const origin = await transfer(source);
-  await origin.getByLabel('History record').selectOption('#ask/fieldnotes/' + encodeURIComponent(accepted.id));
+  const record = origin.getByLabel('History record');
+  const root = '#ask/fieldnotes/' + encodeURIComponent(accepted.id);
+  await record.selectOption(root);
+  // A later toggle refreshes imported histories. It must keep the owner's chosen root.
+  const panel = origin.getByText('Transfer redacted history', { exact: true });
+  await panel.click();
+  await record.waitFor({ state: 'hidden' });
+  const refreshed = origin.waitForRequest(r => r.url().endsWith('/api/review-history') && r.postDataJSON().action === 'list');
+  await panel.click();
+  await refreshed;
+  assert.equal(await record.inputValue(), root);
   const pending = origin.waitForEvent('download');
   await click(origin, 'Export history');
   const download = await pending;

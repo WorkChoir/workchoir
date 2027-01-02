@@ -128,15 +128,19 @@ function portableHistory({el, state, button, api, setupShell, toast}) {
   const file = el('input',{type:'file',accept:'application/json,.json','aria-label':'Redacted history JSON'});
   const error = el('p',{role:'alert'});
   const call = (action, data = {}) => api('/api/review-history',{method:'POST', body:JSON.stringify({ action, domainId:domain.value,...data })});
-  let generation = 0;
+  let generation = 0, sourceDomain;
   async function load() {
     const current = ++generation;
     error.textContent = '';
     const domainId = domain.value;
     imported.replaceChildren();
-    source.replaceChildren(...state.requests.filter(r => r.domainId === domainId)
-      .map(r => el('option',{value:r.href},r.kind + ' · ' + r.title)));
-    download.disabled = !source.value;
+    // Reopening the panel refreshes imports without resetting the chosen export root.
+    if (sourceDomain !== domainId) {
+      sourceDomain = domainId;
+      source.replaceChildren(...state.requests.filter(r => r.domainId === domainId)
+        .map(r => el('option',{value:r.href},r.kind + ' · ' + r.title)));
+      download.disabled = !source.value;
+    }
     try {
       const rows = await call('list');
       if (current !== generation || domainId !== domain.value) return;
