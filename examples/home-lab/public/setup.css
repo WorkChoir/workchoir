@@ -1,0 +1,28 @@
+.guided-setup { max-width: 1240px; overflow-wrap: anywhere; }
+.guided-setup .page-heading { margin-bottom: 20px; }
+.setup-identity, .setup-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.setup-identity { font-size: 13px; color: var(--green); margin-bottom: 28px; }
+.setup-identity strong { color: var(--ink); }
+.guided-setup .setup-sheet, .guided-setup .setup-stack { display: grid; align-content: start; gap: 16px; min-width: 0; }
+.guided-setup .setup-sheet { padding: clamp(16px, 2.5vw, 29px); }
+.guided-setup .setup-stack:empty, .guided-setup p:empty { display: none; }
+.guided-setup .setup-stack[aria-busy] { opacity: .7; }
+.guided-setup h2 { font: 26px/1.18 var(--serif); letter-spacing: -.6px; margin: 0; }
+.guided-setup h3 { font: 22px/1.18 var(--serif); }
+.guided-setup .setup-caption { font-size: 13px; color: #53614c; line-height: 1.6; }
+.guided-setup .form-field, .guided-setup select, .guided-setup input { margin: 0; min-width: 0; max-width: 100%; }
+.guided-setup label { display: flex; align-items: baseline; gap: 10px; font-size: 13px; color: #384833; }
+.guided-setup fieldset { display: grid; gap: 10px; border: 1px solid var(--border); min-width: 0; }
+.guided-setup input[type="checkbox"] { width: auto; accent-color: var(--green); }
+.guided-setup .button { white-space: normal; font-size: 12px; }
+.guided-setup .button[aria-pressed=true] { border-color: var(--green); background: var(--lime); }
+.guided-setup .setup-help { padding: 14px 0; border-top: 1px solid var(--border); }
+.guided-setup .setup-help summary { color: var(--green); cursor: pointer; font-weight: 600; }
+.guided-setup .setup-help[open] summary { margin-bottom: 14px; }
+.guided-setup .setup-example { display: grid; gap: 18px; padding: 22px; background: #edf4e5; border-radius: 12px; }
+.guided-setup .setup-lines { white-space: pre-wrap; }
+.guided-setup .setup-columns, .guided-setup .setup-split { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit,minmax(min(224px,100%),1fr)); }
+.guided-setup .setup-split { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; }
+.guided-setup .setup-columns > .setup-sheet { grid-template-rows: auto auto 1fr auto; }
+.guided-setup .agent-card { min-width: 0; }
+@media (max-width: 960px) { .guided-setup .setup-split { grid-template-columns: minmax(0, 1fr); } }

@@ -272,6 +272,29 @@ function appendCase(graph, c, cases, parent, publication, runs, agents) {
 }
 
 export function workGraph(state, kind, id) {
+  const graph = buildGraph(state,kind,id);
+  if (!graph || !state.outcomeChecks?.length) return graph;
+  const checks = state.outcomeChecks.filter(c => c.caseId && c.domainId === graph.domainId && c.required &&
+    (graph.href === ref('case',c.caseId) || graph.nodes.some(n => n.href === ref('case',c.caseId))));
+  if (checks.length) {
+    for (const c of checks) {
+      const href = ref('case', c.caseId);
+      const parent = graph.nodes.findLast(n => n.href === href && n.role !== 'Verification');
+      const verdict = c.status === 'match' ? done('Match', c.reason) : c.status === 'mismatch' ? block(c.reason) : review(c.reason);
+      graph.nodes.push({ key:'check/' + c.id, role:'Verification', title:c.title, href, at:c.observedAt, after:parent ? [parent.key] : [], ...verdict });
+    }
+    const passed = checks.filter(c => c.status === 'match').length;
+    graph.progress += ' · ' + passed + ' of ' + checks.length + ' checks match';
+    const gap = graph.nodes.find(n => n.role === 'Verification' && n.tone !== 'done');
+    if (gap && graph.overall.tone === 'done') {
+      graph.focus = gap;
+      graph.overall = status(gap.tone, 'Verification required', gap.detail);
+    }
+  }
+  return graph;
+}
+
+function buildGraph(state, kind, id) {
   const rows = kind === 'run' ? state.workflowRuns : state.cases;
   const selected = rows?.find(item => item.id === id);
   if (!selected || !domain(selected)) return null;

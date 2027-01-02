@@ -14,6 +14,8 @@ sbx secret set openai --oauth
 
 Docker documents this OAuth route for ChatGPT subscriptions. It is separate from OpenAI API-key billing. Claude Code's native subscription login and Agent SDK credentials have different terms; this application has not implemented an isolated Claude subscription enrollment path. A Claude choice therefore remains actionable/unavailable until a separately verified kit/template and supported credential route are configured. [Docker installation](https://docs.docker.com/sandboxes-cli/install/), [Docker Codex authentication](https://docs.docker.com/sandboxes-cli/agents/codex/), [OpenAI CLI authentication](https://learn.chatgpt.com/docs/auth), [Claude authentication restrictions](https://code.claude.com/docs/en/legal-and-compliance).
 
+For [direct Claude Code specialist questions](docs/guided-setup.md#optional-claude-code-specialist), a host can explicitly supply isolated image and kit digests, its own API-key enrollment and a per-question budget. Workflow validation and worker dispatch reject non-conversational Claude attempts. No fallback to a different provider is authorized.
+
 For a **new, empty** sbx installation, the local acceptance run initialized the following host configuration after confirming that no network policy or sandbox existed:
 
 ```sh

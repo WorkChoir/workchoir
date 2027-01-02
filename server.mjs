@@ -1,5 +1,12 @@
 import { developerModels, developerSelection } from './lib/developer-models.mjs';
 import { library } from './lib/skills.mjs';
+export { createACPReviewer } from './lib/acp-review.mjs';
+export { ReviewHistory } from './lib/review-history.mjs';
+import { ReviewHistory, handleHistory } from './lib/review-history.mjs';
+import { workTypes } from './lib/job-starters.mjs';
+import { requestIndex, conversationLink } from './lib/requests.mjs';
+import { handleSetup } from './lib/setup.mjs';
+import { OutcomeChecks } from './lib/outcome-checks.mjs';
 import { Conversations } from './lib/conversations.mjs';
 import { DevelopmentSquads } from './lib/development-squads.mjs';
 import { Delivery, phased, canPlan, pendingQuestion, revisionTarget, needsOutcomeReview, deliveryProgress } from './lib/delivery.mjs';
@@ -219,8 +226,11 @@ export async function createWorkChoir(options = {}) {
     const services = { store: platformStore, domains, cases: store, workflows: domainAPI.workflows,
       fetchTicket: (domainId, ticket) => tickets.read(domainId, ticket), dataDir };
     const planning = new Planning({ ...services, backlogConnections: connections.backlog, backlogAdapters: options.backlogAdapters });
+    const history = new ReviewHistory(platformStore, actor => actor === 'local-owner' ? 'owner' : null);
     const organization = new Organization(platformStore, planning.backlog);
     const teamTools = new TeamTools({ store: platformStore, domains, domainAPI, tools: connections.tools, fetch: options.toolFetch });
+    const checks = new OutcomeChecks({ ...services, teamTools, planning, options: options.outcomeChecks ?? { targets: connections.outcomeTargets ?? [] } });
+    planning.checks = checks;
     const persistent = new PersistentWork({ ...services, planning });
     domainAPI.workflows.persistent = persistent;
     const guide = new Guide({ ...services, planning, capture: options.guideCapture ?? captureSources });
@@ -313,6 +323,7 @@ export async function createWorkChoir(options = {}) {
     executor.sources = repositoryServices;
     executor.developerModels = capabilities.developerModels;
     const delivery = new Delivery(executor, capabilities.codexAvailable);
+    delivery.checks = checks;
     const development = new DevelopmentSquads({ platform: platformStore, store, domains, workflows: domainAPI.workflows, delivery, executor });
     executor.canRequestDesign = c => c.workflowId === 'development' && c.context === 'project-work' && !c.workflowRunId &&
       !c.article && !c.preparationMode?.includes('reapply') && (c.designSource?.rounds ?? 0) < 2 &&
@@ -339,12 +350,16 @@ export async function createWorkChoir(options = {}) {
       withReplies('run', index.workflowRuns);
       return index;
     };
-    const workspace = compact => activityIndex({ ...domainAPI.snapshot(), workflowEngine,
+    const workspace = compact => {
+      const snapshot = activityIndex({ ...domainAPI.snapshot(), ...checks.snapshot(), workTypes, workflowEngine,
       agentSkills: [...library, ...platformStore.list('skills')].map(({ id, name, agentId, domainId }) => ({ id, name, agentId, domainId })),
       developmentSquads: development.teams(), designRoutes: platformStore.list('designRoutes'), designRequests: platformStore.list('designRequests'), projects: domains.list().map(safeDomain),
       domains: domains.list().map(safeDomain), squads: platformStore.list('squads'), workflows, productExamples,
       cases: store.list().map(item => safeCase(item, store, capacity, compact)), mode: demo ? 'demo' : 'private',
       capabilities, limitations, contextLimits, workers: { ...capacity.snapshot(), queuedQuestions: conversations.waiting() } }, platformStore, compact);
+      snapshot.requests = requestIndex(snapshot, { store: platformStore, planning, conversations });
+      return snapshot;
+    };
     const readIndex = workspaceIndex(store, platformStore, workflowEngine, () => {
       const index = bootstrap(true);
       for (const run of index.workflowRuns) {
@@ -390,6 +405,9 @@ export async function createWorkChoir(options = {}) {
           json(response, 200, { archive });
           return;
         }
+        if (await handleHistory(request, pathname, { body, json, response, history, domains, bootstrap })) return;
+        if (await checks.handle(request, pathname, { body, json, response })) return;
+        if (await handleSetup(request, pathname, { body, json, response, domainAPI, dataDir, demo, teamTools, workflowEngine, capacity, cases: store, reconnect: options.reconnectWorkspaces })) return;
         if (await handleStarterTeams(request, pathname, { body, json, response, domainAPI })) return;
         if (pathname === '/api/team') {
           if (request.method === 'GET') return json(response, 200, teamTools.view());
@@ -560,7 +578,7 @@ export async function createWorkChoir(options = {}) {
           }
           const attachments = normalizeAttachments(input.attachments);
           const selection = developerSelection(input, input.workflowId === 'development' && project.executor === 'codex' ? executor.developerModels : []);
-          const admitted = { ...selection, ...phased(project, input), ...(input.workflowId === 'development' && outcome(input)), projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
+          const admitted = { ...conversationLink(conversations, project.id, input.conversation), ...selection, ...phased(project, input), ...(input.workflowId === 'development' && outcome(input)), projectId: project.id, ...(input.domainId ? { domainId: project.id, repositoryBindingId: project.repositoryBindingId, bindingDigest: project.bindingDigest } : {}), workflowId: input.workflowId, title: requireText(input.title, 'Title', 250), objective: requireText(input.objective, 'Objective', 8000), issue, executor: project.executor, context: 'project-work', policy: 'prepare-only-v1', ...(attachments.bundle ? { contextBundle: attachments.bundle } : {}) };
           const result = store.create(admitted, request.headers['idempotency-key'], () => {
             if (store.list().filter(record => ['queued', 'preparing', 'running', 'validating'].includes(record.status)).length >= 10) throw new AppError(429, 'queue_full', 'The local queue is full. Finish or cancel existing work.');
             store.saveContextFiles(attachments.files);

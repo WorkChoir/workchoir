@@ -250,7 +250,12 @@ test('archive a workflow run and Case, reopen history and restore them across vi
   assert.deepEqual(errors, []);
 });
 
-test('editorial review through local application, draft PR, publication and social review in Chromium', { timeout: 90_000 }, async t => {
+test('editorial review through local application, draft PR, publication and social review in Chromium',
+  { timeout: 90_000 }, t => editorialJourney(t, 'create'));
+test('editorial review of a corrected article with a verified merge, rollback and one social review in Chromium',
+  { timeout: 90_000 }, t => editorialJourney(t, 'correct'));
+
+async function editorialJourney(t, action) {
   const { app, browser, remote, source, run, finish, proposal } = await fixture(t);
   const page = await browser.newPage({ serviceWorkers: 'block' });
   page.setDefaultTimeout(12_000);
@@ -264,6 +269,14 @@ test('editorial review through local application, draft PR, publication and soci
   const button = name => page.getByRole('button', { name, exact: true });
   const link = name => page.getByRole('link', { name, exact: true });
   const timeline = page.locator('.workflow-results');
+  if (action === 'correct') {
+    await mkdir(join(source, 'content/posts'), { recursive: true });
+    const old = 'The original handoff required a single proposal and gave no context to compare later versions before choosing the brief.';
+    await writeFile(join(source, articlePath), markdown.replace(first, old));
+    for (const args of [['add', articlePath], ['-c', 'user.name=Owner', '-c', 'user.email=test@example.org', 'commit', '-m', 'Existing article']]) {
+      assert.equal((await runProcess('git', args, { cwd: source })).code, 0);
+    }
+  }
   proposal('Outline one');
   await page.goto(app.url + '/#run/' + encodeURIComponent(run.id));
   for (const [note, revision] of [['Show a concrete example.', 'Outline two'], ['Explain review.', 'Outline three']]) {
@@ -280,6 +293,11 @@ test('editorial review through local application, draft PR, publication and soci
   await button('Accept and assign Developer').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Suggested angle').selectOption({ label: title });
+  assert.equal(await dialog.getByLabel('Article action').inputValue(), 'create');
+  if (action === 'correct') {
+    await dialog.getByLabel('Article action').selectOption({ label: 'Correct an existing article' });
+    await dialog.getByLabel('Existing public title').fill(title);
+  }
   assert.equal(await dialog.getByLabel('Article slug').inputValue(), 'reviewing-a-handoff');
   assert.equal(await dialog.getByLabel(/After publication/).inputValue(), 'manager');
   await dialog.getByRole('button', { name: 'Accept and assign Developer' }).click();
@@ -304,6 +322,10 @@ test('editorial review through local application, draft PR, publication and soci
   const [record] = app.store.list();
   assert.equal(record.release.autoMerge, false);
   assert.equal(record.article.runId, run.id);
+  if (action === 'correct') {
+    assert.equal(record.article.mode, 'correct');
+    remote.pr.mergeSha = 'c'.repeat(40);
+  }
   remote.merged = true;
   await button('Check PR now').click();
   await page.getByText('Merged on GitHub.', { exact: true }).waitFor();
@@ -321,6 +343,14 @@ test('editorial review through local application, draft PR, publication and soci
   await link('Open social drafts').waitFor();
   const receipt = app.platformStore.get('publications', record.id);
   assert.equal(receipt.url, url);
+  if (action === 'correct') {
+    remote.published = false;
+    await check();
+    await page.getByText(/Earlier drafts are on file/).waitFor();
+    remote.published = true;
+    await check();
+    assert.equal(receipt.socialRunId, app.platformStore.get('publications', record.id).socialRunId);
+  }
   finish(receipt.socialRunId, { summary: 'Both drafts ready', socialDrafts: [
     { channel: 'X', text: 'Read the new guide. ' + url }, { channel: 'LinkedIn', text: 'How our team reviews its work. ' + url },
   ] });
@@ -342,7 +372,7 @@ test('editorial review through local application, draft PR, publication and soci
   await link('Open pull request #7').waitFor();
   assert.equal(app.platformStore.list('workflowRuns').length, 2);
   assert.deepEqual(errors, []);
-});
+}
 
 test('returning to an open review detects a remote push and disables both local apply and publication', { timeout: 60_000 }, async t => {
   const { app, browser, remote } = await fixture(t);

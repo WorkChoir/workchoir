@@ -294,3 +294,78 @@ test('the app exposes linked work, rejects an early publication check and keeps 
   assert.deepEqual(app.platformStore.get('workflowRuns', run.id), run);
   assert.equal(app.platformStore.list('publications').length, 0);
 });
+
+test('correcting existing prose checks the merged patch, handles rollback and preserves one scoped draft review', async t => {
+  const f = await setup(t);
+  const title = 'Making handovers clear';
+  const old = 'Earlier teams used an older process which did not preserve the source review instructions for the next handoff.';
+  const edit = ['diff --git a/' + path + ' b/' + path, 'index 1111111..2222222 100644',
+    '--- a/' + path, '+++ b/' + path, '@@ -4,3 +4,3 @@', '-' + old, '+' + first, ' ', ' ' + last, ''].join('\n');
+  const input = { ...f.command, mode: 'correct', expectedTitle: title };
+  await assert.rejects(f.service.assign(f.run.id, input), { code: 'article_release' });
+  const binding = f.service.domains.configured.get('editorial').resources[0];
+  binding.release.enabled = true;
+  await assert.rejects(f.service.assign(f.run.id, { ...input, expectedTitle: '' }), { code: 'article_title' });
+  const { record } = await f.service.assign(f.run.id, input);
+  assert.match(record.objective, /Correct an existing article/);
+  assert.equal((await f.service.assign(f.run.id, input)).duplicate, true);
+  await assert.rejects(f.service.assign(f.run.id, f.command), { code: 'article_exists' });
+  const evidence = { digest: 'reviewed', files: [path], diff: edit };
+  const reviewed = f.cases.update(record.id, { status: 'accepted', evidence,
+    decision: { choice: 'accept', actionDigest: evidence.digest }, release: { state: 'merged' } });
+  const { outcomeChecks } = await import('../lib/development.mjs');
+  assert.equal(outcomeChecks(record, evidence)[0].status, 'pass');
+  assert.equal(outcomeChecks(record, { ...evidence, files: [path, 'unrelated.md'] })[0].status, 'fail');
+  assert.equal(outcomeChecks(record, { ...evidence, diff })[0].status, 'fail');
+  assert.equal(outcomeChecks(record, { ...evidence, diff: edit.replace(first, old) })[0].status, 'fail');
+  const live = await page();
+  const rolledBack = { ...live, text: live.text.replace(first, old) };
+  assert.equal(matchPublishedArticle(reviewed, live), true);
+  for (const bad of [rolledBack, { ...live, text: live.text + ' ' + old }, { ...live, title: 'Different' }]) {
+    assert.equal(matchPublishedArticle(reviewed, bad), false);
+  }
+  let reads = 0;
+  f.service.readArticle = async () => { reads++; return live; };
+  assert.equal((await f.service.check(record.id)).state, 'awaiting_merge');
+  assert.equal(reads, 0);
+  const mergeSha = 'a'.repeat(40), commitSha = 'b'.repeat(40);
+  f.cases.update(record.id, { release: { state: 'merged', actionDigest: evidence.digest, commitSha,
+    pr: { number: 42, mergeSha, headSha: commitSha }, baseBranch: 'main' } });
+  f.service.readArticle = async () => rolledBack;
+  assert.equal((await f.service.check(record.id)).state, 'article_mismatch');
+  assert.equal(f.journal.list('workflowRuns').length, 1);
+  f.service.readArticle = async () => live;
+  f.service.planning = { checks: { assertReady() { throw new Error('Pending required observation'); } } };
+  assert.equal((await f.service.check(record.id)).state, 'awaiting_checks');
+  assert.equal(f.journal.list('workflowRuns').length, 1);
+  f.service.planning = undefined;
+  f.reopen();
+  f.service.readArticle = async () => live;
+  const receipt = await f.service.check(record.id);
+  assert.equal(receipt.state, 'published');
+  assert.equal(receipt.merge, mergeSha);
+  const id = receipt.socialRunId;
+  const { run, attempt } = f.workflows.claim(id);
+  const drafts = f.workflows.handoff(id, { expectedRevision: run.revision, attemptId: attempt.id,
+    result: { status: 'completed', summary: 'Updated article', socialDrafts: [
+      { channel: 'X', text: 'Read the correction ' + url }, { channel: 'LinkedIn', text: 'An update for teams ' + url }
+    ] } });
+  const approve = () => f.workflows.review(id, { choice: 'accept', expectedRevision: drafts.revision, actionDigest: drafts.reviewDigest });
+  f.service.readArticle = async () => rolledBack;
+  const after = await f.service.check(record.id);
+  assert.equal(after.state, 'article_mismatch');
+  assert.equal(after.socialRunId, id);
+  assert.equal(after.history.at(-1).state, 'published');
+  assert.throws(approve, { code: 'publication_changed' });
+  f.service.readArticle = async () => ({ ...live, text: live.text + ' Changes after handoff.' });
+  assert.equal((await f.service.check(record.id)).state, 'article_mismatch');
+  assert.throws(approve, { code: 'publication_changed' });
+  f.service.readArticle = async () => ({ ...live, sha256: 'changed-header-only' });
+  assert.equal((await f.service.check(record.id)).socialRunId, id);
+  f.service.planning = { checks: { assertReady() { throw new Error('Pending required observation'); } } };
+  assert.throws(approve, /Pending required observation/);
+  f.service.planning = undefined;
+  assert.equal(approve().status, 'accepted');
+  assert.equal(f.journal.list('workflowRuns').length, 2);
+  assert.equal(f.journal.listOutbox().filter(item => item.type === 'workflow.start').length, 1);
+});

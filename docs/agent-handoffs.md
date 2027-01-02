@@ -96,13 +96,33 @@ configured URL and passages from the first and last qualifying paragraphs.
 It checks article identity. Record deployment evidence separately if the
 goal requires a specific revision.
 
-**Existing article or different format.** Use the repository’s normal
-review and deployment process. Preserve the route and original publication
-date. Check a distinguishing change on the canonical page, and compare
-required outputs with the approved build. A project may expose a revision
-marker or a [scoped deployment read](team-tools.md#verify-what-vercel-serves).
-If neither is available, state exactly what you observed and leave revision
-provenance unknown. Do not promise an automatic social handoff for this path.
+**Correct an existing article.** From an editorial proposal, select
+**Assign Developer** or **Accept and assign Developer**. Under **Article
+action**, choose **Correct an existing article**. This requires a
+configured GitHub release. Enter the existing public title and slug.
+Check the file and production URL in the preview. Keep the title, route
+and publication date. Replace a distinct Markdown prose paragraph in that
+one file. Both the old and new paragraphs need a single line of at least
+70 normalized characters. Keep headings, front matter, code and markup
+changes separate.
+
+Review the patch and release as usual. **Check publication** waits for
+verified merge evidence and checks the public title, the new prose and
+the absence of the replaced prose. Required [outcome checks](outcome-checks.md)
+must also match. The selected manager receives the verified article for
+one pair of X and LinkedIn drafts. If a rollback is suspected, choose
+**Check publication** again. A mismatch preserves earlier evidence and
+holds draft acceptance until verification succeeds again. The published
+article must still match the text supplied to the manager. If the article
+has since changed intentionally, reject the obsolete drafts and prepare
+new work for the current text. Rechecking cannot create a second draft
+run. Posting is a separate action.
+
+**Other edits and formats.** For a title change, typo, link, template or
+different file format, use a regular Developer Case. Add a manual or web
+check for the distinguishing change. Record separate evidence for revision
+provenance if required. The editorial handoff applies only to the supported
+article paths.
 
 ### Try the publication evidence Skill
 

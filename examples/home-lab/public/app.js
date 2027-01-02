@@ -1,3 +1,6 @@
+import { setupPage } from './setup.js';
+import { inboxPage, requestPanel, startJob, designComparison } from './inbox.js';
+import { outcomePanel } from './outcome-checks.js';
 import { organizationPage } from './organization.js';
 import { repliesPanel } from './cookout.js';
 import { teamPage } from './team-tools.js';
@@ -1215,8 +1218,22 @@ function openWritingBrief(run, note, plan) {
   const brief = el('textarea', { required: true, rows: 5, maxlength: 3500, placeholder: 'What should the Developer write and illustrate?' });
   brief.value = note.value.trim() || run.decisions.at(-1)?.note || '';
   const slug = el('input', { required: true, maxlength: 100, pattern: '[a-z0-9]+(?:\\x2d[a-z0-9]+)*', placeholder: 'my-article' });
+  const released = repositoryBindings(domain).find(item => item.id === site.repositoryBindingId)?.release?.enabled;
+  const mode = el('select', {}, el('option', { value: 'create' }, 'New article'),
+    el('option', { value: 'correct', disabled: !released }, 'Correct an existing article'));
+  const expectedTitle = el('input', { maxlength: 500, disabled: true });
+  const titleField = setupField('Existing public title', expectedTitle,
+    'Keep this title. Replace a distinct prose paragraph of at least 70 characters. Drafts wait for the verified merge and corrected public text.');
   const preview = el('p', { class: 'field-hint' });
-  const update = () => { preview.textContent = site.baseUrl + (slug.value || 'my-article') + '/'; };
+  const update = () => {
+    const correcting = mode.value === 'correct';
+    titleField.hidden = !correcting;
+    expectedTitle.required = correcting;
+    expectedTitle.disabled = !correcting;
+    const name = slug.value || 'my-article';
+    preview.textContent = site.directory + '/' + name + '.md → ' + site.baseUrl + name + '/';
+  };
+  mode.onchange = update;
   const proposeSlug = () => {
     slug.value = brief.value.split('\n')[0].normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 85).replace(/^-|-$/g, ''); update();
   };
@@ -1232,7 +1249,8 @@ function openWritingBrief(run, note, plan) {
   if (social) manager.value = social.id;
   const accepting = run.status === 'waiting_review';
   simpleSetup('Write the blog post', 'The Developer gets the latest editorial files and your feedback in an isolated checkout. You review the patch before release.',
-    [setupField('Suggested angle', selected), setupField('Writing brief', brief), setupField('Article slug', slug, 'Lowercase letters, numbers and hyphens.'), preview,
+    [setupField('Article action', mode, released ? 'The slug determines the exact file and URL.' : 'Corrections require GitHub release setup.'),
+      setupField('Suggested angle', selected), setupField('Writing brief', brief), titleField, setupField('Article slug', slug, 'Lowercase letters, numbers and hyphens.'), preview,
       setupField('After publication · X and LinkedIn', manager, agents.length ? 'Home Lab checks the production page after patch acceptance. The chosen manager drafts both posts for review only.' : 'Activate a Content or Social manager with social.draft in this Domain first.'),
       dataNotice('Repository · ' + (repositoryBindings(domain).find(item => item.id === site.repositoryBindingId)?.name || site.repositoryBindingId) + ' · ' + site.directory)],
     accepting ? 'Accept and assign Developer' : 'Assign Developer', async () => {
@@ -1240,7 +1258,8 @@ function openWritingBrief(run, note, plan) {
       if (!agent) throw new Error('Choose a manager for the post-publication drafts.');
       const result = await api('/api/workflow-runs/' + encodeURIComponent(run.id) + '/article', {
         method: 'POST', body: JSON.stringify({ expectedRevision: run.revision, actionDigest: accepting ? run.reviewDigest : run.decisions.at(-1).actionDigest,
-          brief: brief.value.trim(), note: note.value.trim(), plan, slug: slug.value, agentId: agent.id, agentRevision: agent.revision }),
+          brief: brief.value.trim(), note: note.value.trim(), plan,
+          ...(mode.value === 'correct' && { mode: mode.value, expectedTitle: expectedTitle.value.trim() }), slug: slug.value, agentId: agent.id, agentRevision: agent.revision }),
       });
       state.reviewNotes.delete('run:' + run.id);
       navigate('case', result.case.id);
@@ -1280,7 +1299,8 @@ function articleProgress(c, fromRun = false) {
   const social = state.workflowRuns.find(item => item.id === receipt?.socialRunId);
   const manager = agentFor(c.article.agentId)?.name ?? 'Assigned manager';
   const accepted = c.status === 'accepted';
-  const published = Boolean(receipt?.socialRunId);
+  const correction = c.article.mode === 'correct';
+  const published = Boolean(receipt?.socialRunId && receipt.state === 'published');
   const labels = {
     article_mismatch: 'The page does not match the reviewed title and article text. Check the URL and published copy.',
     configuration_changed: 'The assigned manager, site or repository has changed. Check the Domain configuration.',
@@ -1290,7 +1310,7 @@ function articleProgress(c, fromRun = false) {
     verify.disabled = true;
     try {
       const result = await workspaceAction('/api/cases/' + c.id + '/publication', {});
-      toast(result.publication.socialRunId ? 'Article verified. Drafting work linked.' : result.publication.cause || labels[result.publication.state] || 'Waiting for publication.');
+      toast(result.publication.state === 'published' ? 'Article verified. Drafting work linked.' : result.publication.cause || labels[result.publication.state] || 'Waiting for publication.');
     } catch (error) { toast(error.message, true); } finally { verify.disabled = false; }
   }, 'secondary compact');
   const step = (title, detail, ready) => el('div', { class: ready ? 'reached' : '' }, el('strong', {}, title), el('span', {}, detail));
@@ -1304,6 +1324,9 @@ function articleProgress(c, fromRun = false) {
       accepted ? (receipt?.cause || labels[receipt?.state] || 'Watching for the approved article on the production site.') :
         'A release may deploy the article. The manager starts only after the reviewed article is verified on the public site.'),
     receipt?.recovery && el('p', {}, receipt.recovery),
+    correction && !published && receipt?.socialRunId && el('p', {}, 'Earlier drafts are on file. Verify the corrected page again before accepting them.'),
+    correction && receipt?.history?.length > 0 && el('details', {}, el('summary', {}, 'Previous checks'),
+      el('ul', {}, receipt.history.map(item => el('li', {}, new Date(item.checkedAt).toLocaleString(), ' · ', labelFor(item.state))))),
     receipt?.checkedAt && el('p', { class: 'field-hint' }, 'Check ' + receipt.attempts + ' · ' + new Date(receipt.checkedAt).toLocaleString(),
       receipt.correlationId && ' · Reference ' + receipt.correlationId),
     el('p', { class: 'field-hint' }, published ? el('a', { class: 'text-link', href: c.article.url, target: '_blank', rel: 'noopener noreferrer' }, c.article.url) : c.article.url,
@@ -1311,7 +1334,7 @@ function articleProgress(c, fromRun = false) {
     el('div', { class: 'setup-actions' },
       el('a', { class: 'button secondary compact', href: fromRun ? '#case/' + c.id : '#run/' + encodeURIComponent(c.article.runId) }, fromRun ? 'Open Developer work' : 'Editorial history'),
       c.article.plan && el('a', { class: 'button secondary compact', href: '#backlog/' + (c.domainId || c.projectId) + '/' + encodeURIComponent(c.article.plan.outcomeId) }, 'Open lifecycle case'),
-      accepted && !published && verify,
+      accepted && (!published || correction) && verify,
       published && el('a', { class: 'button primary compact', href: '#run/' + encodeURIComponent(receipt.socialRunId) }, 'Open social drafts')));
 }
 
@@ -1441,6 +1464,8 @@ function caseDesign(c) {
   const panel = el('section', { class: 'panel article-progress', 'aria-label': 'Design context' });
   if (c.designSource) panel.append(sectionTitle('Design · ' + c.designSource.direction, c.designSource.clients.join(', '),
     el('a', { class: 'button secondary compact', href: '#run/' + encodeURIComponent(c.designSource.runId) }, 'Open design and decision')));
+  const compare = designComparison({ el, api, state, button, setupShell }, c);
+  if (compare) panel.append(compare);
   if (c.designQuestion) {
     panel.append(el('h3', {}, 'Developer design request'), el('p', {}, c.designQuestion));
     if (request?.runId) {
@@ -1512,7 +1537,7 @@ function renderWorkflowRun(id) {
         run.archive?.archived && tag('Archived'), archiveButton('run', run))), run.archiveHold && el('small', {}, run.archiveHold),
     run.workflowId?.startsWith('once:') && run.input?.conversationId && el('a', { class: 'text-link', href: '#ask/' + run.domainId + '/' + run.input.conversationId }, 'One-time plan · Open conversation'),
     workflowReviewFiles(run, definition, note, reworkTarget), handoff.details,
-    workPanel({ state, el, icon, button }, 'run', run.id), coordinatorStatus(),
+    requestPanel({ state, el }, 'run', run.id), workPanel({ state, el, icon, button }, 'run', run.id), coordinatorStatus(),
     el('div', { class: 'run-summary panel' }, el('span', {}, 'Step ' + (Number(run.stepIndex || 0) + 1)),
       el('span', {}, (run.reworkCount || 0) + ' of ' + (definition.limits?.maxRework ?? 2) + ' rework cycles used'), el('span', {}, 'Revision ' + run.revision)),
     (run.error || run.blockedReason || run.reason) && errorPanel({ message: run.error?.message || run.error || run.blockedReason || run.reason }),
@@ -1561,12 +1586,12 @@ function renderChrome() {
     el('a', { href: '#portfolio', class: 'brand', 'aria-label': 'Home Lab home' }, el('img', { class: 'brand-mark', src: '/workchoir.svg', alt: '' }), el('span', {}, 'home', el('strong', {}, 'lab'), el('span', { class: 'brand-period' }, '.'))),
     el('a', { class: 'workspace-label', href: '#organization', 'aria-current': current.view === 'organization' ? 'page' : undefined }, el('span', { class: 'workspace-avatar' }, 'H'), el('div', {}, el('strong', {}, 'Organization settings'), el('span', {}, 'Connections & access')), icon('arrow', 16)),
     el('div', { class: 'nav-label' }, 'WORKSPACE'),
-    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('Ask an Agent', 'spark', 'ask'), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Team & tools', 'people', 'team'), navItem('Skills', 'layers', 'skills'), navItem('Workflows', 'layers', 'workflows'), navItem('Automations', 'clock', 'automations'), navItem('Workers', 'clock', 'workers'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
+    el('nav', { class: 'primary-nav', 'aria-label': 'Main navigation' }, navItem('Portfolio', 'grid', 'portfolio'), navItem('Ask an Agent', 'spark', 'ask'), navItem('Needs me', 'inbox', 'inbox', state.requests?.filter(r => r.visible && r.group === 'needs-me').length), navItem('All work', 'work', 'work', activeCases().length + workflowActiveRuns().length), navItem('Review inbox', 'inbox', 'reviews', reviewCases().length + workflowReviewRuns().length), navItem('Team & tools', 'people', 'team'), navItem('Skills', 'layers', 'skills'), navItem('Workflows', 'layers', 'workflows'), navItem('Automations', 'clock', 'automations'), navItem('Workers', 'clock', 'workers'), navItem('Runtimes', 'pulse', 'runtimes'), navItem('Capabilities', 'shield', 'capabilities')),
     el('div', { class: 'sidebar-project-heading' }, el('div', { class: 'nav-label' }, 'YOUR DOMAINS'), el('span', {}, state.projects.length)),
     el('nav', { class: 'project-nav', 'aria-label': 'Domains' }, state.projects.map((p) => el('a', { href: `#domain/${encodeURIComponent(p.id)}`, class: `project-nav-item ${['domain', 'ask', 'skills', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'active' : ''}`, 'aria-current': ['domain', 'backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && current.id === p.id ? 'page' : undefined }, projectMark(p, true), el('span', {}, p.name), (caseList(p.id).some(needsReview) || domainRuns(p.id).some(ownerDecision)) && el('span', { class: 'project-notification', 'aria-label': 'Review waiting' })))),
     el('div', { class: 'sidebar-bottom' }, el('div', { class: 'local-indicator' }, icon('lock', 15), 'Your local workspace'), el('p', {}, 'Prepared here. Decided by you.'), el('div', { class: 'sidebar-version' }, el('span', {}, 'REFERENCE APP'), el('span', {}, 'v0.1'))),
   );
-  const titles = { organization: 'Organization settings', team: 'Team & tools', ask: 'Ask an Agent', skills: 'Skills', automations: 'Automations', goals: 'Goals & lessons', thread: 'Work thread', workers: 'Workers', graphs: 'Work graphs', graph: 'Work graph', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
+  const titles = { setup: 'Guided setup', inbox: 'Needs me', organization: 'Organization settings', team: 'Team & tools', ask: 'Ask an Agent', skills: 'Skills', automations: 'Automations', goals: 'Goals & lessons', thread: 'Work thread', workers: 'Workers', graphs: 'Work graphs', graph: 'Work graph', backlog: 'Backlog', lifecycles: 'Lifecycles', guide: 'Domain guide', portfolio: 'Portfolio', domain: projectFor(current.id)?.name || 'Domain', agents: 'Agents', workflows: 'Workflows', runtimes: 'Runtimes', run: 'Workflow run', work: 'All work', case: 'Work detail', reviews: 'Review inbox', capabilities: 'Capabilities' };
   document.title = (titles[current.view] || 'Portfolio') + ' · Home Lab';
   const mobile = button('', () => { setNavigation(!document.body.classList.contains('nav-open')); if (document.body.classList.contains('nav-open')) closeNav.focus(); }, 'icon-button mobile-menu', 'menu');
   mobile.setAttribute('aria-label', 'Toggle navigation'); mobile.setAttribute('aria-controls', 'sidebar'); mobile.setAttribute('aria-expanded', String(document.body.classList.contains('nav-open')));
@@ -1585,6 +1610,10 @@ function projectCard(project) {
 function renderPortfolio() {
   const reviews = [...reviewCases(), ...workflowReviewRuns()]; const cases = caseList();
   return el('div', { class: 'page portfolio-page' }, heading('THE BIG PICTURE', 'A home for work in progress.', 'Keep your Domains moving, with a clear intention and control over the next action.', button('Create Domain', openDomainSetup, 'primary', 'plus')),
+    el('div', { class: 'job-welcome' }, el('div', {}, el('strong', {}, state.mode === 'demo' ? 'Demo workspace' : state.projects.length ? 'Existing local workspace' : 'New local workspace'),
+      el('p', {}, state.projects.length + ' Domains · ' + (state.requests?.[0]?.updatedAt ? 'Last work ' + relativeTime(state.requests[0].updatedAt) : 'No previous work'))),
+    el('a', { class: 'button secondary compact', href: '#setup' }, 'Guided setup'),
+    el('a', { class: 'button primary compact', href: '#inbox' }, 'Open decision inbox')),
     el('div', { class: 'overview-stats' },
       el('div', { class: 'stat' }, el('span', { class: 'stat-label' }, 'Domains in your orbit'), el('div', {}, el('strong', {}, String(state.projects.length).padStart(2, '0')), el('span', { class: 'stat-caption' }, 'different possibilities'))),
       el('div', { class: 'stat' }, el('span', { class: 'stat-label' }, 'Work in motion'), el('div', {}, el('strong', {}, String(activeCases().length + workflowActiveRuns().length).padStart(2, '0')), el('span', { class: 'stat-caption' }, 'Agent work and release progress'))),
@@ -1611,9 +1640,10 @@ function renderProject(id) {
     domainTabs(el, domain.id, 'domain'),
     el('div', { class: 'talk-start' }, icon('spark', 25), el('div', {}, el('h2', {}, 'Something feels off?'),
       el('p', {}, 'Describe the problem. Explore possible causes and review a plan before anyone gets to work.')), askLink(el, id)),
+    startJob({ el, state }, domain),
     el('div', { class: 'project-intent panel' }, projectMark(domain), el('div', { class: 'intent-copy' }, el('div', { class: 'eyebrow' }, 'THE CURRENT OBJECTIVE'), el('h2', {}, domain.objective || 'Set an objective for this Domain.')), el('div', { class: 'domain-counts' }, el('span', {}, `${squads.length} Squads`), el('span', {}, `${agents.length} Agents`), el('span', {}, `${domain.resources?.length || 0} resources`))),
     squadRoutes(domain),
-    el('section', { class: 'domain-section' }, sectionTitle('Squads and Agents', 'Manage assignments and permissions for this Domain.', el('div', { class: 'action-group' }, el('a', { class: 'button secondary compact', href: '#team/' + id }, 'Team & tools'), button('Add starter team', () => openStarters(id), 'secondary compact', 'people'), button('Create Squad', () => openSquadSetup(id), 'secondary compact', 'plus'))), squads.length ? el('div', { class: 'squad-list' }, squads.map((squad) => el('div', { class: 'squad-label' }, icon('people', 17), el('strong', {}, squad.name), el('span', {}, `${agents.filter((agent) => agent.squadId === squad.id).length} Agents`)))) : el('p', { class: 'field-hint' }, 'Create a Squad before assigning an Agent.'), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Give the work a team.', 'Create a Squad, then configure an Agent from a reusable company role.', squads.length ? button('Create Agent', () => openAgentSetup(id), 'secondary', 'plus') : button('Create Squad', () => openSquadSetup(id), 'secondary', 'plus')))),
+    el('section', { class: 'domain-section' }, sectionTitle('Squads and Agents', 'Manage assignments and permissions for this Domain.', el('div', { class: 'action-group' }, el('a', { class: 'button secondary compact', href: '#team/' + id }, 'Team & tools'), el('a', { class: 'button secondary compact', href: '#setup/' + id }, 'Guided setup'), button('Add starter team', () => openStarters(id), 'secondary compact', 'people'), button('Create Squad', () => openSquadSetup(id), 'secondary compact', 'plus'))), squads.length ? el('div', { class: 'squad-list' }, squads.map((squad) => el('div', { class: 'squad-label' }, icon('people', 17), el('strong', {}, squad.name), el('span', {}, `${agents.filter((agent) => agent.squadId === squad.id).length} Agents`)))) : el('p', { class: 'field-hint' }, 'Create a Squad before assigning an Agent.'), agents.length ? el('div', { class: 'agent-grid' }, agents.map(renderAgentCard)) : el('div', { class: 'panel' }, empty('Give the work a team.', 'Create a Squad, then configure an Agent from a reusable company role.', squads.length ? button('Create Agent', () => openAgentSetup(id), 'secondary', 'plus') : button('Create Squad', () => openSquadSetup(id), 'secondary', 'plus')))),
     el('section', { class: 'domain-section' }, sectionTitle('Reusable workflows', 'Start these sequences when needed.', button('Paste workflow', () => openWorkflowPaste(id), 'secondary compact')),
       flows.some(f => !scheduled(f)) && el('div', { class: 'workflow-grid' }, flows.filter(f => !scheduled(f)).map(workflowCard))),
     el('section', { class: 'domain-section' }, sectionTitle('Scheduled automations', 'These workflows can start while you are away.',
@@ -1633,6 +1663,7 @@ function renderWork(grouped = false) {
   const node = el('div', { class: 'page' }, heading('THE WORKBENCH', grouped ? 'Work graphs' : 'All work',
     grouped ? 'Each row groups a workflow with its workers, retries and decisions.'
       : 'A record of what is being prepared, what needs a decision, and what you have reviewed.', switchView));
+  node.append(el('a', { class: 'text-link', href: '#inbox' }, 'Needs me · Decisions and next checks across Domains →'));
   const list = el('div', { class: 'panel work-list' });
   const select = el('select', { class: 'filter-select', 'aria-label': 'Filter work by Domain' }, el('option', { value: '' }, 'All Domains'), state.projects.map((p) => el('option', { value: p.id }, p.name)));
   select.value = state.workFilter.project;
@@ -2277,10 +2308,12 @@ function renderCase(c) {
     workStatus, renderContext, boardReplies, cancelCase, continuationDialog, queuePanel, releaseEnabled: selectedRepository(c)?.release?.enabled });
   const thread = el('a', { class:'text-link thread-link', href:'#thread/' + encodeURIComponent(c.id) }, 'Work thread · history & lessons');
   const ask = askLink(el, c.projectId, 'Ask about this Case', { case: c.id }, 'button secondary compact');
-  if (c.deliveryMode === 'phased') { delivery.querySelector('.back-link').after(thread, ask); const design = caseDesign(c); if (design) thread.after(design); return delivery; }
+  const checks = outcomePanel({state, el, button, api, workspaceAction, setupShell}, {domainId:c.projectId, caseId:c.id, expectedRevision:c.revision});
+  const summary = requestPanel({state, el}, 'case', c.id);
+  if (c.deliveryMode === 'phased') { delivery.querySelector('.back-link').after(thread, ask, ...[summary, checks].filter(Boolean)); const design = caseDesign(c); if (design) thread.after(design); return delivery; }
   const p = projectFor(c.projectId); const evidence = c.evidence || {}; const issue = c.issue || c.sourceIssue;
   return el('div', { class: 'page detail-page' }, el('a', { class: 'back-link', href: '#work' }, '← All work'), heading(`${p?.name || c.projectId} / ${workflowFor(c.workflowId)?.name || c.workflowId}`, c.title, null, workStatus(c)),
-    el('div', { class: 'case-meta' }, thread, ask, archive, executorBadge({ executor: c.executor }), el('span', {}, `Revision ${c.revision}`), el('span', {}, `Updated ${relativeTime(c.updatedAt)}`)), renderStages(c),
+    el('div', { class: 'case-meta' }, thread, ask, archive, executorBadge({ executor: c.executor }), el('span', {}, `Revision ${c.revision}`), el('span', {}, `Updated ${relativeTime(c.updatedAt)}`)), renderStages(c), summary, checks,
     c.executor === 'codex' && c.workflowId === 'development' && !c.workflowRunId &&
       el('p', { class: 'field-hint' }, developerLabel(c)),
     c.implementationGoal && el('section', { class: 'panel delivery-section' }, el('h2', {}, 'Implementation goal'), el('p', { class: 'result-text' }, c.implementationGoal)),
@@ -2314,13 +2347,23 @@ async function showCase(id, quiet = false) {
     if (request !== state.detailRequest || route().view !== 'case' || route().id !== id) return;
     if (!state.pending.has(id)) state.applyUnknown.delete(id);
     if (!state.pending.has(id)) state.releaseUnknown.delete(id);
-    if (!quiet || c.deliveryMode === 'phased' || JSON.stringify(state.detail) !== JSON.stringify(c)) { state.detail = c; $('#main').replaceChildren(renderCase(c)); }
+    const checks = JSON.stringify([state.outcomeChecks?.filter(check => check.caseId === id), state.requests?.find(r => r.kind === 'case' && r.id === id)]);
+    if (!quiet || c.deliveryMode === 'phased' || state.detailChecks !== checks || JSON.stringify(state.detail) !== JSON.stringify(c)) {
+      state.detail = c;
+      state.detailChecks = checks;
+      $('#main').replaceChildren(renderCase(c));
+    }
   } catch (error) { if (request === state.detailRequest) { if (quiet) toast(error.message, true); else $('#main').replaceChildren(el('div', { class: 'page' }, errorPanel(error, () => showCase(id)))); } }
 }
 function render() {
   renderChrome(); const current = route();
   if (current.view === 'case') { showCase(current.id); return; }
   state.detailRequest++; state.detail = null;
+  if (current.view === 'inbox' || current.view === 'setup') {
+    const ui = { state, el, button, heading, api, navigate, setupField, toast, reloadWorkspace, errorPanel, openAgentSetup, openStarters, renderAgentCard, openSquadSetup, relativeTime, setupShell, workspaceAction };
+    $('#main').replaceChildren(current.view === 'setup' ? setupPage(ui, current.id) : inboxPage(ui));
+    return;
+  }
   if (current.view === 'organization') {
     $('#main').replaceChildren(organizationPage({ el, button, heading, sectionTitle, api, errorPanel, tag, setupShell,
       setupField, toast, state, openStarters }));
@@ -2352,7 +2395,7 @@ function render() {
   }
   if (['backlog', 'lifecycles', 'guide', 'goals'].includes(current.view) && projectFor(current.id)) {
     const page = workspacePage({ el, button, state, api, heading, navigate, setupShell, setupField, empty, labelFor, dataNotice,
-      fileBase64, toast, errorPanel, reloadWorkspace, openWritingBrief, inspectAgent }, projectFor(current.id), current.view);
+      fileBase64, toast, errorPanel, reloadWorkspace, workspaceAction, openWritingBrief, inspectAgent }, projectFor(current.id), current.view);
     $('#main').replaceChildren(page);
     return;
   }
@@ -2370,7 +2413,7 @@ async function refresh() {
     if (hub && !document.querySelector('dialog[open]')) await hub.checkChanges(changed);
     if (changed) {
       renderChrome();
-      if (hub) return;
+      if (hub || route().view === 'setup') return;
       if (route().view === 'case') await showCase(route().id, true);
       else if (!$('#new-work-dialog').open && !$('#setup-dialog').open && !state.pending.size) render();
     }
@@ -2601,6 +2644,7 @@ async function openNewWork(projectId, demo = false, workflowId = 'development', 
   const form = el('form', { class: 'new-work-form', onsubmit: async (event) => {
     event.preventDefault(); if (busy) return;
     const payload = { domainId: projectSelect.value, ...(repositorySelect.value ? { repositoryBindingId: repositorySelect.value } : {}), workflowId: workflowSelect.value, title: title.value.trim(), objective: objective.value.trim() };
+    if (brief?.conversation) payload.conversation = brief.conversation;
     if (payload.workflowId === 'development') {
       if (!info || missingModules(info).length) return;
       if (!settings.box.hidden) payload.developerModel = settings.value();

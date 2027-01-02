@@ -1,3 +1,5 @@
+import { prefillAsk } from './conversations.js';
+
 export function teamPage(ui, domainId) {
   const { el, button, heading, api, setupField, state, simpleSetup, toast } = ui;
   const post = input => api('/api/team', { method: 'POST', body: JSON.stringify(input) });
@@ -73,6 +75,11 @@ export function teamPage(ui, domainId) {
     change.setAttribute('aria-label', (access.authorized ? 'Revoke ' : 'Grant read ') + name + ' for ' + a.name);
     return row(el('div', {}, el('strong', {}, name), hint([tool.target, access.reason ||
       (access.granted ? 'Granted for Ask' : access.stale ? 'Settings changed · revoke and review again' : 'No access')].join(' · '))),
+    access.granted && ['slack','linear'].includes(tool.kind) && (tool.conversationId
+      ? el('a',{class:'text-link',href:'#ask/' + a.domainId + '/' + encodeURIComponent(tool.conversationId)},'Resume intake →')
+      : control('Review intake', () => prefillAsk(a.domainId,
+        'Triage this ' + tool.title + '. Summarize the request, identify missing evidence and draft a reply for my review. Do not send anything.',
+        {agent:a.id,type:'triage',intent:'answer',intake:tool.id}))),
     (access.authorized || !access.reason) && change);
   }
   function roster(a, expanded) {
@@ -113,13 +120,13 @@ export function teamPage(ui, domainId) {
     const configured = snapshot.tools.filter(t => !scope.value || t.domainId === scope.value);
     return [el('article', { class: 'panel team-record' },
       el('h3', {}, 'Read-only connections'),
-      el('p', {}, 'Set up Vercel production checks or a remote MCP server in the host connections file. Grant each read on the Agent’s roster entry, then select it in Ask.'),
+      el('p', {}, 'Configure deployment, design, ticket, mobile, analytics or remote MCP reads in the host connections file. Grant each read on the Agent’s roster entry, then select it in Ask.'),
       hint('Credentials stay on the host. A tool cannot deploy, approve work or change a role.'),
       el('a', { class: 'text-link', href: 'https://github.com/WorkChoir/workchoir/blob/main/docs/team-tools.md', target: '_blank', rel: 'noopener noreferrer' }, 'Connection setup guide ↗')),
     ...configured.map(t => {
       const who = snapshot.access.filter(item => item.id === t.id && item.granted).map(item => state.agents.find(a => a.id === item.agentId)?.name);
       return el('article', { class: 'panel team-record' }, row(el('h3', {}, t.name + ' · ' + t.title), t.ready ? 'Host credential present' : 'Host sign-in required'),
-        hint([domain(t.domainId), t.kind === 'mcp' ? 'Remote MCP' : 'Vercel', t.target, 'Eligible roles · ' + t.roles.join(', ')].join(' · ')),
+        hint([domain(t.domainId), t.kind === 'mcp' ? 'Remote MCP' : t.kind === 'vercel' ? 'Vercel' : t.title, t.target, 'Eligible roles · ' + t.roles.join(', ')].join(' · ')),
         el('p', {}, who.length ? 'Granted to ' + who.join(', ') : 'No grants'));
     }), ...(!configured.length ? [hint('No tools configured in this view.')] : [])];
   }

@@ -7,6 +7,10 @@
 - After a restart, a Case slot is freed when no worker had launched.
 - **Custom runtimes:** a workflow step now holds its slot unless `execute` returns `executionStopped: true`, as the [Agent runtime guide](agent-runtime.md) already required. A missing value used to count as stopped.
 - Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab.
+- [Guided setup](docs/guided-setup.md) can rehearse a job offline, inspect a registered workspace, resume setup and preview reversible job templates. Optional Claude specialist questions and a [host-supplied ACP reviewer](docs/acp-review.md) have separate runtime requirements.
+- [Verified work](docs/verified-work.md) connects Ask, specialist briefs, Cases, checks and decisions across the graph and inbox. Export redacted history for read-only inspection. Replay synthetic observations with `npm run evaluate`.
+- [Outcome checks](docs/outcome-checks.md) add scoped web observations, static previews, manual receipts, staged checks and existing-article corrections. [Team tools](docs/team-tools.md) add nine subject-specific reads with optional Linear and Slack intake.
+
 - Text in Home Lab meets WCAG AA contrast on the screens the browser test covers, and no text is smaller than 11px. Each view has its own page title.
 - [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores, which services receive it and how to erase everything. The conversation composer says when a message goes to OpenAI.
 - Corrected the **Remove source** dialog. It referred to retention rules that do not exist.
