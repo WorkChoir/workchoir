@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Canceling a live Case before its worker starts now frees the worker slot. Before, the slot stayed held, which with the default limit of one worker stopped every other Case. A slot that is already held this way is not released.
 - Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab.
 - Text in Home Lab meets WCAG AA contrast on the screens the browser test covers, and no text is smaller than 11px. Each view has its own page title.
 - [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores, which services receive it and how to erase everything. The conversation composer says when a message goes to OpenAI.

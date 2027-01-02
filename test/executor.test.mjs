@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../lib/store.mjs';
+import { PlatformStore } from '../lib/platform-store.mjs';
+import { ExecutionCapacity } from '../lib/execution-capacity.mjs';
 import { createDemoRepository, Executor, inspectEvidence, prepareCheckout, runProcess, snapshot } from '../lib/executor.mjs';
 
 const caseInput = { projectId: 'fixture', workflowId: 'development', executor: 'demo', title: 'Trim names', objective: 'Handle surrounding whitespace.' };
@@ -346,4 +349,47 @@ test('successful process exit terminates background children in its process grou
   assert.equal(result.code, 0);
   await new Promise(resolve => setTimeout(resolve, 650));
   await assert.rejects(access(marker), { code: 'ENOENT' });
+});
+
+async function liveCases(t) {
+  const f = await fixture(t);
+  const store = new Store(':memory:'), journal = new PlatformStore(':memory:');
+  const capacity = new ExecutionCapacity(journal);
+  const executor = new Executor({ store, dataDir: f.directory, projectFor: () => f.project });
+  executor.capacity = capacity;
+  t.after(async () => { await executor.stop(); store.close(); journal.close(); });
+  const create = key => store.create({ ...caseInput, executor: 'codex' }, key).record.id;
+  return { ...f, store, capacity, executor, create, settled: id => waitFor(() => !executor.running.has(id), 'The Case did not settle.') };
+}
+
+test('canceling a live Case before a worker launches frees its slot for the next Case', async t => {
+  const f = await liveCases(t);
+  const id = f.create('cancel-before-launch');
+  let cancel;
+  f.executor.sources = { prepare: async () => { cancel = f.executor.cancel(id); } };
+  f.executor.enqueue(id);
+  await waitFor(() => cancel, 'Preparation did not start.');
+  await f.settled(id);
+  assert.equal(f.store.get(id).status, 'canceled');
+  assert.deepEqual(f.capacity.occupied(), []);
+  assert.ok(f.capacity.acquire(f.store.get(f.create('next-after-cancel'))), 'the next Case can start');
+});
+
+test('canceling a live Case after its worker launches holds the slot', { skip: process.platform === 'win32' }, async t => {
+  const f = await liveCases(t);
+  const bin = join(f.directory, 'bin'), started = join(f.directory, 'started');
+  await mkdir(bin);
+  // A synthetic CLI on PATH. It never contacts a model.
+  await writeFile(join(bin, 'codex'), '#!' + process.execPath + '\nrequire("node:fs").writeFileSync(' + JSON.stringify(started) + ', "");\nsetInterval(() => {}, 1000);\n', { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = bin + delimiter + path;
+  t.after(() => { process.env.PATH = path; });
+  const id = f.create('cancel-after-launch');
+  f.executor.enqueue(id);
+  await waitFor(() => existsSync(started) || !f.executor.running.has(id), 'The worker did not launch.');
+  assert.ok(existsSync(started), f.store.get(id).error);
+  f.executor.cancel(id);
+  await f.settled(id);
+  assert.equal(f.store.get(id).status, 'canceled');
+  assert.deepEqual(f.capacity.occupied().map(s => [s.runId, s.status]), [[id, 'reconciliation_required']]);
 });
