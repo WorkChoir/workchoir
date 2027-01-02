@@ -163,6 +163,7 @@ export function workPanel(ui, kind, id, mode = 'embedded') {
   return graph && renderPanel(graph, ui, mode);
 }
 
+import { requestPanel } from './inbox.js';
 export function graphPage(ui, kind, id) {
   const { el, state } = ui;
   const graph = workGraph(state, kind, id);
@@ -173,7 +174,7 @@ export function graphPage(ui, kind, id) {
     el('div', { class: 'eyebrow' }, state.domains.find(d => d.id === graph.domainId)?.name, ' · ORCHESTRATION'),
     el('div', { class: 'wg-heading' }, el('h1', {}, graph.title),
       graph.source !== graph.href && el('a', { class: 'button secondary compact', href: graph.href }, 'Open parent')),
-    renderPanel(graph, ui, 'page'));
+    requestPanel(ui, kind, id), renderPanel(graph, ui, 'page'));
 }
 
 export function graphRows({ state, el, icon }, project, filter) {

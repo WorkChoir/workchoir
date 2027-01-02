@@ -1,0 +1,15 @@
+.outcome-panel, .outcome-form, .outcome-item { display: grid; min-width: 0; gap: 12px; font-size: 13px; line-height: 1.55; color: var(--ink); overflow-wrap: anywhere; }
+.outcome-panel { padding: 18px; margin-block: 16px; }
+.outcome-row, .outcome-actions, .outcome-tick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.outcome-row { justify-content: space-between; }
+.outcome-panel h3, .outcome-panel p, .outcome-item p, .outcome-form p, .outcome-facts dd { margin: 0; font-size: inherit; line-height: inherit; }
+.outcome-item { padding-block: 15px; border-top: 1px solid var(--border); }
+.outcome-item img { max-width: 100%; }
+.outcome-verdict { font-weight: 600; color: #825110; }
+.outcome-verdict[data-result="match"] { color: #3e682e; }
+.outcome-verdict[data-result="mismatch"] { color: #973b28; }
+.outcome-field { display: grid; min-width: 0; gap: 5px; font-weight: 600; }
+.outcome-field :is(input, select, textarea) { width: 100%; min-width: 0; padding: 10px; font-weight: 400; border-radius: 6px; border: 1px solid #b9c3b0; background: white; }
+.outcome-form [role="alert"] { color: #973b28; }
+.outcome-facts { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.outcome-facts dt { color: #55604e; }

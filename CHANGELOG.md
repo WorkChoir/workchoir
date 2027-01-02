@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.5.0 · From a question to a checked result
+
+- [Guided setup](docs/guided-setup.md) can rehearse a job offline, inspect a registered workspace, resume setup and preview reversible job templates. Optional Claude specialist questions and a [host-supplied ACP reviewer](docs/acp-review.md) have separate runtime requirements.
+- [Verified work](docs/verified-work.md) connects Ask, specialist briefs, Cases, checks and decisions across the graph and inbox. Export redacted history for read-only inspection. Replay synthetic observations with `npm run evaluate`.
+- [Outcome checks](docs/outcome-checks.md) add scoped web observations, static previews, manual receipts, staged checks and existing-article corrections. [Team tools](docs/team-tools.md) add nine subject-specific reads with optional Linear and Slack intake.
+
+### Upgrade and rollback
+
+**Upgrading from 0.3.0 or 0.4.0**
+
+[Record the baseline and back up the stopped installation](docs/home-lab-upgrades.md) before opening it with this version. Keep the same configuration, journal directory and Temporal namespace. Review outstanding worker slots and any custom runtime before resuming. New provider reads require explicit configuration and grants. Existing work keeps its history.
+
+**Rollback.** Stop the new host, save its state separately and restore the previous release, configuration and matching pre-upgrade snapshot together. Reconcile any later external operations and outstanding Temporal work before starting one host. Never replay a publication to reconstruct a missing receipt.
+
 ## 0.4.0 · See what waits on you
 
 - Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab. Cookout 0.37 is supported.

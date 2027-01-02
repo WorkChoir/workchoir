@@ -58,7 +58,39 @@ Before activating a Developer draft, open **Edit assignment** and check that `co
 
 For Vercel, use a team-scoped token with the least access needed to read the selected project’s aliases and deployments. Set `productionHost` to the exact public hostname without a scheme, port or path. The built-in adapter uses the [Vercel alias API](https://vercel.com/docs/rest-api/aliases/get-an-alias) to identify the deployment behind that hostname. It then reads [deployment details with Git information](https://vercel.com/docs/rest-api/reference/endpoints/deployments/get-a-deployment-by-id-or-url) for the returned ID. Both requests use the configured team. A mismatched alias, project or deployment fails the read. A missing commit appears as **Unknown**. This is a point-in-time routing observation. A successful build alone cannot prove what a visitor sees.
 
-This adapter uses the Vercel REST API. It does not import a personal Vercel MCP session. To connect a different service, configure an operator-reviewed read on a trusted remote MCP server.
+This adapter uses the Vercel REST API. It does not import a personal Vercel MCP session. For other services, use one of the reads below or configure an operator-reviewed read on a trusted remote MCP server. For a Case that must verify a live heading and revision, [bind the exact page to an outcome check](outcome-checks.md).
+
+### Read a single external subject
+
+Add an object to the host’s `tools` array for each approved subject. Give it a unique `id`, a `name`, a `domainId`, a `kind`, a `tokenEnv` and the fields in the table. Use a short-lived bearer credential with read access scoped to the requested resource. The host supplies the token, including refresh or rotation. A configured connection still requires an active assignment with `research.read`, `context.read` and `artifact.write`, the indicated base role and a current grant.
+
+```json
+{
+  "id": "reader-issue",
+  "kind": "linear",
+  "name": "Investigate the old homepage",
+  "domainId": "publication",
+  "tokenEnv": "LINEAR_READ_ACCESS",
+  "teamId": "00000000-0000-4000-8000-000000000001",
+  "issue": "WEB-42"
+}
+```
+
+| Kind and provider contract | Role | Required scope | What the read can establish |
+| --- | --- | --- | --- |
+| [`linear`](https://linear.app/developers/graphql) | Developer | `teamId` UUID and `issue` key | Issue title, state and update time. Use an OAuth bearer token. |
+| [`slack`](https://docs.slack.dev/reference/methods/conversations.replies/) | Researcher | `workspace`, `channel`, root `thread` timestamp as a string, `sender` and `bot` user IDs | One root message explicitly mentioning the bot and its reply count. Rejects another sender, team, bot messages or a missing mention. Use a credential allowed to read replies for that channel. |
+| [`figma`](https://developers.figma.com/docs/rest-api/file-endpoints/) | Designer | `fileKey` and `nodeId` such as `12:34` | One node’s name, type, version and dimensions using OAuth. Supply reviewed image exports separately. |
+| [`sentry`](https://docs.sentry.io/api/events/retrieve-an-issue/) | Developer | `organization`, `project` slugs, numeric `issue` string | Issue state, count, last observation and available release, excluding event bodies. |
+| [`testflight`](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-betagroups-_id_-builds) | Developer | `groupId` and `buildId` UUIDs | Group membership, version, expiry and processing state for a build in the returned page. |
+| [`google-play`](https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases/list) | Developer | `packageName`, `track`, integer `versionCode` | Release state of a matching active artifact. |
+| [`notion`](https://developers.notion.com/reference/retrieve-a-page) | Researcher | `pageId` UUID | Last edit time of one active page. Page blocks stay outside this read. |
+| [`ga4`](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport) | Researcher | Numeric `property` string, integer `days` from 1 to 90 | Active users over completed days. No dimensions. Counts under ten are withheld and thresholded results rejected. |
+| [`a2a`](https://a2a-protocol.org/latest/specification/) | Developer | HTTPS `endpoint` origin, `taskId`, `contextId` | A2A 1.0 REST status and count of artifacts. The adapter cannot submit tasks or fetch artifact bodies. |
+
+Choose **Review intake** for an authorized Linear issue or Slack mention. Inspect the proposed question and selected tool before sending. **Resume intake** leads back to the same conversation for that subject. WorkChoir reads on demand. It never establishes a webhook, posts an acknowledgement, scans a channel or writes back. Use **Read with this message** for other supported reads.
+
+An unavailable, ambiguous or out-of-scope response cannot prove an outcome. Record separate manual evidence of tester availability or downstream search visibility. The adapters use fixed queries, accept a bounded selection of scalar values and truncate long text. Tool results may be shared with the selected model and saved with the conversation. Revoke a grant to block future reads. Earlier answers remain in local history. If a conversation depended on that grant, send a new question to resume with fresh context before preparing another handoff. See [the fixture suite](../test/evidence-providers.test.mjs) for example responses. These tests use no live credentials.
 
 ### Connect a remote MCP service
 

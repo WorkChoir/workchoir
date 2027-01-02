@@ -1,3 +1,4 @@
+import { outcomePanel } from './outcome-checks.js';
 import { syncSources, connections, backlogCards, externalBadges, externalCard, renderBoard } from './backlog.js';
 import { pathDiagram } from './lifecycle.js';
 
@@ -221,7 +222,9 @@ function stagePanel(c, outcome, idea, stage) {
   const showAssignment = active && domain.publishing && proposal && !stage.caseIds.length;
   return c.card(row(badge(stage.status), el('h2', {}, spec.name), text('Attempt ' + stage.attempt)),
     text([spec.owner, c.squads.find(s => s.id === spec.squadId)?.name, spec.review && 'Owner review'].filter(Boolean).join(' · ')),
-    text(spec.evidence), stage.reason && c.dataNotice(stage.reason),
+    text(spec.evidence),
+    !['waiting','choice','skipped'].includes(stage.status) && outcomePanel(c, { domainId: outcome.domainId, outcomeId: outcome.id, stageId: stage.id, expectedRevision: outcome.revision, deliverables: stage.deliverables }),
+    stage.reason && c.dataNotice(stage.reason),
     stage.status === 'waiting' && text('Waiting for ' + spec.dependsOn.map(id => outcome.definition.stages.find(s => s.id === id)?.name).join(', ')),
     stage.deliverables.map(d => el('div', { class: 'deliverable' },
       row(el('strong', {}, d.name), badge(d.status), text(d.required ? 'Required' : 'Optional'), active && change('evidence', 'Record result', d)),

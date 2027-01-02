@@ -28,7 +28,10 @@ async function check(page, url, hash, title) {
   for (const width of [1280, 1000, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(url + '/#' + hash);
+    // A previous heading may still be visible while the next hash route loads.
+    await page.waitForFunction(expected => globalThis.document.title === expected, title + ' · Home Lab');
     await page.locator('#main h1').first().waitFor();
+    if (hash === 'setup') await page.getByRole('button', { name: 'Try a sample', exact: true }).waitFor();
     await page.evaluate(() => new Promise(done => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(done))));
     assert.deepEqual(await page.evaluate(weakText), [], hash + ' at ' + width);
     assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth), hash + ' fits ' + width);
@@ -48,8 +51,10 @@ test('Home Lab text has AA contrast, a readable size and a title for each view',
   const id = (created.case ?? created).id;
   await page.goto(app.url + '/#case/' + id);
   await page.locator('.diff').waitFor({ timeout: 30_000 });
+  // A nonzero global duration animates even the workspace width when the sidebar collapses.
+  assert.equal(await page.locator('.workspace').evaluate(el => globalThis.getComputedStyle(el).transitionDuration), '0s');
   for (const [hash, title] of [['portfolio', 'Portfolio'], ['work', 'All work'], ['case/' + id, 'Work detail'], ['reviews', 'Review inbox'],
-    ['team', 'Team & tools'], ['skills', 'Skills'], ['workflows', 'Workflows'], ['automations', 'Automations'], ['workers', 'Workers'],
+    ['inbox', 'Needs me'], ['setup', 'Guided setup'], ['team', 'Team & tools'], ['skills', 'Skills'], ['workflows', 'Workflows'], ['automations', 'Automations'], ['workers', 'Workers'],
     ['runtimes', 'Runtimes'], ['capabilities', 'Capabilities'], ['agents', 'Agents'], ['organization', 'Organization settings'],
     ['graphs', 'Work graphs'], ['domain/platform-kit', 'Platform Kit'], ['backlog/platform-kit', 'Backlog'],
     ['guide/platform-kit', 'Domain guide'], ['goals/platform-kit', 'Goals & lessons'], ['lifecycles/platform-kit', 'Lifecycles']]) {

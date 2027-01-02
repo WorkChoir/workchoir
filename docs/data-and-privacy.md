@@ -18,10 +18,12 @@ If you enter information about other people, you are normally the one responsibl
 
 | Location in the state directory | Contents |
 | --- | --- |
-| `platform.sqlite` | Domains, Agents, conversations, Guide sources, backlog copies, plans, runs, decisions and your replies from a Cookout board |
+| `platform.sqlite` | Domains, Agents, conversations, Guide sources, backlog copies, plans, runs, decisions, board replies, saved setup labels, job templates, imported review history, checks and their observation history |
 | `homelab.sqlite` | Cases, their briefs, evidence and reviews |
 | `context/`, `checkouts/`, `releases/` | Attached files and working copies of your repositories |
 | `workflow-artifacts/` | Files that Agents produce and the inputs prepared for them |
+
+Static previews can contain everything visible on the configured public page. Treat them and downloaded history files as workspace data. Review exports omit prompts, source text, account details and files. Artifact hashes can still identify a known file. Test examples contain verdict inputs and expected results. A job template contains editable prose and needs a manual privacy check before sharing. Removing a tool grant prevents future reads. Previously saved messages and evidence can remain on disk.
 
 If you use Temporal, its PostgreSQL volume also holds workflow history. Home Lab uses no cookies or browser storage.
 
@@ -32,10 +34,13 @@ Nothing here expires on a schedule, except that older diagnostic entries are pru
 | Service | When | What it receives |
 | --- | --- | --- |
 | OpenAI, through Codex | You message a live advisor or specialist, or run a live Agent, workflow or Developer Case | Your message or brief, the conversation so far, Agent and Skill instructions, and the evidence supplied for the task, such as Guide passages, tool results or repository files |
-| GitHub | You connect a backlog, or approve a push, pull request or merge | Read requests, or the approved branch and pull request text |
+| Anthropic, through optional Claude Code | You send a specialist question on a [configured host](guided-setup.md#optional-claude-code-specialist) | The selected conversation, instructions and applicable tool context |
+| Optional ACP peer | Your embedding host approves one isolated review | The selected question and excerpt |
+| GitHub | You connect a backlog, approve a scoped deployment check or approve a push, pull request or merge | Read requests, or the approved branch and pull request text |
 | Jira Cloud | You connect a Jira project | Read requests for that project |
 | Vercel | An Agent you authorized reads a deployment | Read requests for the configured project |
 | Your Cookout board | You switch a Domain on for the board | The kind of decision, Domain and Agent names, item titles and worker questions. Everyone on that board can read them. See [what is shared](cookout.md#before-you-connect) |
+| [Scoped tools](team-tools.md#read-a-single-external-subject) | You select an authorized Linear, Slack, Figma, Sentry, TestFlight, Google Play, Notion, Analytics or A2A read | The configured resource IDs, credential and fixed query for that service. The selected model can receive the filtered result. |
 | Remote MCP services | You select a configured read | The arguments set for that read |
 | Approved source sites | WorkChoir refreshes a public source or checks a published page | An ordinary web request, including your IP address |
 

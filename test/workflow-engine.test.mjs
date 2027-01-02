@@ -277,7 +277,9 @@ test('a stopped Temporal Worker stays unavailable after successful outbox delive
 test('Temporal resumes an owner-review wait on a new Worker without repeating completed agent work', { skip: process.env.HOMELAB_TEST_TEMPORAL !== '1', timeout: 120000 }, async t => {
   const { TestWorkflowEnvironment } = await import('@temporalio/testing');
   const { Worker, bundleWorkflowCode } = await import('@temporalio/worker');
-  const env = await TestWorkflowEnvironment.createLocal(); t.after(() => env.teardown());
+  const env = await TestWorkflowEnvironment.createLocal(process.env.TEMPORAL_CLI_PATH ?
+    { server: { executable: { type:'existing-path', path:process.env.TEMPORAL_CLI_PATH } } } : {});
+  t.after(() => env.teardown());
   const f = await fixture(t); let calls = 0;
   let clarification;
   const runtime = writer(async input => {
