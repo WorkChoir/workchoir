@@ -18,7 +18,7 @@ If you enter information about other people, you are normally the one responsibl
 
 | Location in the state directory | Contents |
 | --- | --- |
-| `platform.sqlite` | Domains, Agents, conversations, Guide sources, backlog copies, plans, runs and decisions |
+| `platform.sqlite` | Domains, Agents, conversations, Guide sources, backlog copies, plans, runs, decisions and your replies from a Cookout board |
 | `homelab.sqlite` | Cases, their briefs, evidence and reviews |
 | `context/`, `checkouts/`, `releases/` | Attached files and working copies of your repositories |
 | `workflow-artifacts/` | Files that Agents produce and the inputs prepared for them |
@@ -35,6 +35,7 @@ Nothing here expires on a schedule, except that older diagnostic entries are pru
 | GitHub | You connect a backlog, or approve a push, pull request or merge | Read requests, or the approved branch and pull request text |
 | Jira Cloud | You connect a Jira project | Read requests for that project |
 | Vercel | An Agent you authorized reads a deployment | Read requests for the configured project |
+| Your Cookout board | You switch a Domain on for the board | The kind of decision, Domain and Agent names, item titles and worker questions. Everyone on that board can read them. See [what is shared](cookout.md#before-you-connect) |
 | Remote MCP services | You select a configured read | The arguments set for that read |
 | Approved source sites | WorkChoir refreshes a public source or checks a published page | An ordinary web request, including your IP address |
 
@@ -61,7 +62,7 @@ This permanently removes all work in one workspace. There is no undo.
 docker compose -f deployment/compose.temporal.yml down --volumes
 ```
 
-Erasing local files does not recall anything already sent. Ask each connected service to delete its copy, and remove branches or pull requests you no longer want on GitHub. Revoke the tokens you gave WorkChoir.
+Erasing local files does not recall anything already sent. Ask each connected service to delete its copy. Posts deleted on a Cookout board stay in its database. Remove branches or pull requests you no longer want on GitHub. Revoke the tokens you gave WorkChoir.
 
 ## If someone asks about their data
 

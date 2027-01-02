@@ -90,6 +90,8 @@ Set `WORKCHOIR_CONNECTIONS` to an absolute path outside your repository and web 
 | `POST /api/organization` | Send `id`, `expectedRevision` and `intervalMinutes` (0 or 15–10080). A changed default returns 409. It affects new previews only. |
 | [Starter teams](starter-teams.md) | List, preview and install editable drafts under `/api/starter-teams`. No activation happens during install. |
 | [Backlog sync](backlog-sync.md) | Use the Domain's planning endpoints to preview and confirm sources or manage individual links. |
+| `GET /api/board` | Read the [Cookout board](cookout.md) status and each listed Domain's channel, switch, `revision` and `binding`. |
+| `POST /api/board` | Send `action` as `enable` or `pause` with `domainId`, `expectedRevision` and `binding`. A changed setting returns 409. `check` contacts the board now. |
 | [Team and tools](team-tools.md) | Inspect access and change assignments or tool grants under `/api/team`. |
 | `GET /api/domains/:id/conversations` | Read conversations, Skills and eligible specialists. Use `POST` on the same path with an action suffix such as `/send`, `/open`, `/preview`, `/save` or `/run`. |
 
@@ -204,6 +206,7 @@ Use the host's decision on each read. A visible control tells the owner which ac
 | Which work continues this Case? | [Case history](../lib/store.mjs) and [Work thread](../lib/work-threads.mjs) | Same-Domain history, including retired attempts. A conflict has `historyConflict` and no trusted current continuation. |
 | Can I file this revision? | [Activity history](../lib/work-threads.mjs) | Eligible records include `archive`. An `archiveHold` explains what needs attention. |
 | Can a Worker start? | [Execution capacity](../lib/execution-capacity.mjs) and [conversations](../lib/conversations.mjs) | Reservations, reasons, optional checks and queued questions in `workers`. |
+| What waits on the owner? | [Owner queue](../lib/owner-queue.mjs) | `needsOwner` on each Case and run. The Review inbox and the board use the same answer. |
 | Which column should a ticket occupy? | [Backlog placement](../lib/backlog-placement.mjs) | [Planning](backlog-sync.md) returns `backlog.cards` after applying visibility rules and resolving source disagreements. |
 
 ### Verified merges

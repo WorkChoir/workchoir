@@ -1,4 +1,5 @@
 import { organizationPage } from './organization.js';
+import { repliesPanel } from './cookout.js';
 import { teamPage } from './team-tools.js';
 import { openStarterTeam } from './starter-teams.js';
 import { askLink, conversationPage } from './conversations.js';
@@ -79,7 +80,8 @@ const button = (label, action, style = 'secondary', symbol) => el('button', { ty
 const projectFor = (id) => state.projects.find((p) => p.id === id);
 const workflowFor = (id) => state.workflows.find((w) => w.id === id);
 const caseList = (id, archived = false) => state.cases.filter(c => Boolean(c.archive?.archived) === archived && (!id || (c.domainId || c.projectId) === id)).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
-const needsReview = c => !c.historyConflict && !c.continuedBy && ['design_review', 'review_ready', 'outcome_review', 'waiting_answer'].includes(c.status);
+// The host decides what waits on the owner. The board connection uses the same answer.
+const needsReview = c => c.needsOwner === true;
 const needsAttention = c => c.historyConflict || !c.continuedBy && (c.queue?.blocked || ['delivery_paused', 'waiting_answer', 'rework', 'failed', 'canceled', 'interrupted'].includes(c.status) ||
   ['paused', 'blocked', 'reconciliation_required', 'waiting_review'].includes(c.release?.state) ||
   (c.status === 'accepted' && !c.release && selectedRepository(c)?.release?.enabled) ||
@@ -230,7 +232,7 @@ const templateFor = (id) => state.roleTemplates.find((item) => item.id === id);
 const domainAgents = (id) => state.agents.filter((item) => !id || item.domainId === id);
 const domainFlows = (id) => state.domainWorkflows.filter((item) => !id || (item.domainId || item.draft?.domainId) === id);
 const domainRuns = (id, archived = false) => state.workflowRuns.filter(item => Boolean(item.archive?.archived) === archived && (!id || item.domainId === id)).sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
-const ownerDecision = run => ['waiting_review', 'waiting_answer'].includes(run.status);
+const ownerDecision = run => run.needsOwner === true;
 const workflowReviewRuns = () => state.workflowRuns.filter(run => !run.archive?.archived && ownerDecision(run));
 const workflowActiveRuns = () => state.workflowRuns.filter((item) => ['queued', 'running'].includes(item.status));
 const repositoryBindings = (domain) => (domain?.resources || []).filter((item) => item.kind === 'repository' && item.enabled !== false);
@@ -1522,6 +1524,7 @@ function renderWorkflowRun(id) {
       sectionTitle('Ready to write', 'Your acceptance saved the editorial direction. Choose the article and assign the Developer to prepare a patch.', assign)),
     runConversation(run, definition),
     !run.results?.length && el('div', { class: 'panel' }, empty('Results will appear here', run.status === 'blocked' ? 'Resolve the recorded prerequisite to continue.' : 'The work record is saved independently of this browser.')),
+    boardReplies(run, ownerDecision(run) && (!answering || !rework.disabled) ? useReply(note) : undefined),
     answering && el('section', { class: 'panel workflow-review' },
       sectionTitle('Your answer is needed', rework.disabled && !state.pending.has(id)
         ? 'The rework limit has been reached. Reject this run and revise the workflow before starting again.'
@@ -1741,7 +1744,7 @@ function developerLabel(c) {
     (c.developerModel.reasoningEffort || 'default') : 'Codex · CLI defaults';
 }
 
-function continuationDialog(c, plan, revise = false) {
+function continuationDialog(c, plan, revise = false, reply = '') {
   const answering = c.status === 'waiting_answer' && c.question;
   const settings = developerControls(c.developerModel || plan?.developerModel);
   const { dialog, content } = setupShell(revise ? 'Revise whole plan' : answering ? 'Answer Developer' : 'Continue Developer work',
@@ -1750,6 +1753,7 @@ function continuationDialog(c, plan, revise = false) {
   const note = el('textarea', { id: 'continue-note', rows: 5, maxlength: 2000, placeholder: 'What should the Agent change or check this time?' });
   if (answering) note.placeholder = 'Give your decision or explain what should change.';
   else note.value = state.reviewNotes.get(c.id) || c.decision?.note || c.feedback || plan?.feedback || '';
+  if (reply) note.value = reply.slice(0, note.maxLength);
   let explicit = revise;
   let selected = revise ? 'revise' : '';
   let sending = false;
@@ -1882,6 +1886,24 @@ function publicationRecovery(c) {
     el('div', { class: 'attempt-title' }, el('h3', {}, 'Commit saved · Publication stopped'), retry),
     el('p', {}, 'Change ', shortCommit(c.release.commitSha), ' is safe locally. Retry checks GitHub first. You confirm before anything is published.'),
     c.release.failureCode === 'release_workflow_permission' && el('p', {}, c.release.reason));
+}
+
+// Copy a board reply into the field the owner is about to submit. Keep what
+// they already typed and send nothing.
+function useReply(field) {
+  return text => {
+    const current = field.value.trim();
+    field.value = (current ? current + '\n\n' + text : text).slice(0, field.maxLength > 0 ? field.maxLength : undefined);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.scrollIntoView({ block: 'center' });
+    field.focus();
+  };
+}
+const boardReplies = (record, use) => repliesPanel(record, { el, button }, use);
+function caseReplies(c) {
+  if (c.continuedBy) return boardReplies(c);
+  if (c.question && currentPlan(c)) return boardReplies(c, text => continuationDialog(c, currentPlan(c), false, text));
+  return boardReplies(c, c.status === 'review_ready' ? text => useReply($('#review-note'))(text) : undefined);
 }
 
 function questionPanel(c) {
@@ -2252,7 +2274,7 @@ function renderCase(c) {
   const archive = c.archiveHold ? el('small', { class: 'field-hint' }, c.archiveHold) : c.archive && el('div', { class: 'action-group' },
     c.archive.archived && tag('Archived'), archiveButton('case', c, true));
   const delivery = deliveryView(c, { el, button, icon, workPanel, state, archive, setupShell, getSource, sourceSummary, workspaceAction, navigate, errorPanel, developerControls, developerLabel, setupField,
-    workStatus, renderContext, cancelCase, continuationDialog, queuePanel, releaseEnabled: selectedRepository(c)?.release?.enabled });
+    workStatus, renderContext, boardReplies, cancelCase, continuationDialog, queuePanel, releaseEnabled: selectedRepository(c)?.release?.enabled });
   const thread = el('a', { class:'text-link thread-link', href:'#thread/' + encodeURIComponent(c.id) }, 'Work thread · history & lessons');
   const ask = askLink(el, c.projectId, 'Ask about this Case', { case: c.id }, 'button secondary compact');
   if (c.deliveryMode === 'phased') { delivery.querySelector('.back-link').after(thread, ask); const design = caseDesign(c); if (design) thread.after(design); return delivery; }
@@ -2263,6 +2285,7 @@ function renderCase(c) {
       el('p', { class: 'field-hint' }, developerLabel(c)),
     c.implementationGoal && el('section', { class: 'panel delivery-section' }, el('h2', {}, 'Implementation goal'), el('p', { class: 'result-text' }, c.implementationGoal)),
     queuePanel(c),
+    caseReplies(c),
     caseDesign(c), c.question && !c.designQuestion && !c.continuedBy && questionPanel(c),
     c.canRetryPublication && !c.continuedBy && publicationRecovery(c),
     workPanel({ state, el, icon, button }, 'case', c.id, 'compact'),

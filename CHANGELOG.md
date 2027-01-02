@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab.
 - Text in Home Lab meets WCAG AA contrast on the screens the browser test covers, and no text is smaller than 11px. Each view has its own page title.
 - [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores, which services receive it and how to erase everything. The conversation composer says when a message goes to OpenAI.
 - Corrected the **Remove source** dialog. It referred to retention rules that do not exist.

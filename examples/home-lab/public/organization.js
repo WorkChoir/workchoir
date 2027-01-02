@@ -1,6 +1,8 @@
+import { boardSection } from './cookout.js';
+
 const providers = {
   'github-issues': 'GitHub Issues', 'github-projects': 'GitHub Projects', jira: 'Jira Cloud',
-  markdown: 'Repository Markdown', vercel: 'Vercel', mcp: 'Remote MCP'
+  markdown: 'Repository Markdown', vercel: 'Vercel', mcp: 'Remote MCP', cookout: 'Cookout board'
 };
 
 // Generated from examples only. Never return the operator's connection file.
@@ -13,6 +15,10 @@ export function connectionExample(provider, domainId) {
   };
   if (Object.hasOwn(sources, provider)) return { backlog: [
     { id: provider + '-source', name: providers[provider], provider, domains: [domainId], intervalMinutes: 0, ...sources[provider] }
+  ] };
+  if (provider === 'cookout') return { boards: [
+    { id: 'team', kind: 'cookout', name: 'Team board', url: 'https://cookout.example.com', tokenEnv: 'COOKOUT_KEY',
+      owner: 'your-cookout-name', domains: { [domainId]: 'your-channel' } }
   ] };
   return { tools: [provider === 'vercel'
     ? { id: 'production', name: 'Production', kind: 'vercel', domainId, productionHost: 'www.example.org',
@@ -46,7 +52,7 @@ function showConnection(ui) {
     el('ol', { class: 'org-steps' },
       el('li', {}, 'Replace the sample values. Add the entry to the corresponding array in connections.local.json. Store only variable names for credentials.'),
       el('li', {}, 'Set WORKCHOIR_CONNECTIONS to the private file path and set the referenced environment variables on the host. Restart WorkChoir.'),
-      el('li', {}, 'For a backlog, open the Domain and choose Sync sources. For a tool, grant a specific Agent access in Team & tools.')));
+      el('li', {}, 'For a backlog, open the Domain and choose Sync sources. For a tool, grant a specific Agent access in Team & tools. For a board, switch each Domain on below.')));
 }
 
 export function organizationPage(ui) {
@@ -92,6 +98,7 @@ export function organizationPage(ui) {
       button('Set up a connection', () => showConnection(ui), 'primary', 'plus')),
     sectionTitle('Backlog connections', 'Domains opt in after a read-only preview. Changing a default never starts a sync. Sample Domains use offline tickets only.'),
     body,
+    ...boardSection(ui),
     sectionTitle('Domain access', 'Install a starter team or open a Domain to manage its sources and Agent permissions.', link('#team', 'Team & tools')),
     el('div', { class: 'panel org-list' }, state.projects.length ? state.projects.map(d =>
       el('div', { class: 'org-row' }, el('div', {}, el('h3', {}, d.name), el('p', {}, d.mode === 'demo' ? 'Sample data only' : d.id)),

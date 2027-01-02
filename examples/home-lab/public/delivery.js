@@ -80,7 +80,7 @@ export function deliveryView(c, ui) {
     content.append(reviewText('Implementation goal', c.implementationGoal || c.objective),
       ui.setupField('Observed behavior', observed), ui.setupField('Evidence', evidence), issue, save);
   }
-  async function planFromBrief() {
+  async function planFromBrief(reply) {
     const { dialog, content } = setupShell(fresh ? 'Plan again from current main' : reviewing ? 'Plan missing work' : retryResearch ? 'Retry research' : root ? 'Revise the design' : 'Plan implementation from this brief',
       'Reuse the original objective, issue and attached files. Research and design use two read-only sessions. Implementation waits for you.');
     content.replaceChildren(el('p', { role: 'status' }, 'Checking GitHub main…'));
@@ -92,7 +92,7 @@ export function deliveryView(c, ui) {
     const settings = ui.developerControls(c.developerModel);
     const goal = el('textarea', { rows: 3, maxlength: 2000, required: reviewing, placeholder: 'Describe the change people should see or use.' });
     goal.value = c.implementationGoal || '';
-    note.value = reviewing ? '' : c.feedback || '';
+    note.value = typeof reply === 'string' ? reply.slice(0, 2000) : reviewing ? '' : c.feedback || '';
     const issue = el('div', { role: 'alert' });
     const start = button('Start research and design', async () => {
       if (reviewing && !goal.value.trim()) {
@@ -200,6 +200,7 @@ export function deliveryView(c, ui) {
     el('p', { class: 'field-hint' }, ui.developerLabel(c)),
     c.implementationGoal && panel(heading('Implementation goal'), reviewText('Implementation goal', c.implementationGoal)),
     reviewing && controls,
+    ui.boardReplies(c, !c.continuedBy && !unavailable && !state.connection && (c.status === 'design_review' || (reviewing && merge && c.canPlan)) ? planFromBrief : undefined),
     c.outcomeReview && panel(heading('Outcome verified'), reviewText('Observed behavior', c.outcomeReview.observed),
       el('strong', {}, 'Evidence · ' + c.outcomeReview.merge.slice(0, 8)), reviewText('Evidence', c.outcomeReview.evidence)),
     !c.continuedBy && ui.queuePanel(c.status === 'queued' ? c : children.find(child => child.status === 'queued')),
