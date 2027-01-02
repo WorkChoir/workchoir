@@ -2,16 +2,23 @@
 
 ## Unreleased
 
-- Canceling a live Case before its worker starts now frees the worker slot. Before, the slot stayed held, which with the default limit of one worker stopped every other Case. Use **Release worker** for a slot that is already held.
+## 0.4.0 · See what waits on you
+
+- Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab. Cookout 0.37 is supported.
 - **Workers** can release a slot held by a live Case. WorkChoir checks that the recorded process has ended, then you confirm. The Case keeps a record.
-- After a restart, a Case slot is freed when no worker had launched.
+- Canceling a live Case before its worker starts now frees the worker slot. Before, the slot stayed held, which with the default limit of one worker stopped every other Case. After a restart, a Case slot is also freed when no worker had launched.
 - **Custom runtimes:** a workflow step now holds its slot unless `execute` returns `executionStopped: true`, as the [Agent runtime guide](agent-runtime.md) already required. A missing value used to count as stopped.
-- Connect a [Cookout board](docs/cookout.md) to post what waits on you and read your replies as notes. It is off by default, and decisions stay in Home Lab.
 - Text in Home Lab meets WCAG AA contrast on the screens the browser test covers, and no text is smaller than 11px. Each view has its own page title.
 - [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores, which services receive it and how to erase everything. The conversation composer says when a message goes to OpenAI.
 - Corrected the **Remove source** dialog. It referred to retention rules that do not exist.
 - Committing from a linked Git worktree no longer lets the pre-commit tests change the real repository.
 - The public site states its privacy practice and contact. Copy buttons have distinct names and announce their result.
+
+### Upgrade and rollback
+
+Stop the host after active work settles and back up the state directory, artifacts and private configuration together. Existing workspaces need no import or migration. If you wrote an `agentRuntime`, return `executionStopped: true` after a confirmed shutdown before you upgrade. A slot that 0.3.0 left held stays held. Open **Workers**, look for leftover processes and choose **Release worker**.
+
+To roll back, restore the backup with the matching source version. 0.3.0 rejects a connections file that has a `boards` entry, so remove it first. Posts already on a Cookout board stay there.
 
 ## 0.3.0 · From a question to a verified outcome
 

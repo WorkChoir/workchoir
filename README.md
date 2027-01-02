@@ -12,9 +12,11 @@ Agents use **Skills** to approach a task and **capabilities** to determine what 
 
 [Get started](https://workchoir.github.io/workchoir/) · [Examples](examples/README.md) · [Build your own UI](docs/platform.md) · [Data and privacy](docs/data-and-privacy.md) · [Contribute](CONTRIBUTING.md) · [Apache-2.0](LICENSE)
 
-## What’s new in 0.3.0
+## What’s new in 0.4.0
 
-Try a [conversation and a Skill](examples/first-platform/README.md) with no model account. Install an editable starter team and preview tickets from a tracker before you import them. [Follow a Case](https://workchoir.github.io/workchoir/workflows.html) through verified merges and an owner check of the outcome. [When work needs attention](examples/home-lab/README.md#when-work-needs-attention), Home Lab explains what can safely resume.
+See what waits on you without opening Home Lab. [Connect a Cookout board](docs/cookout.md) and each pending decision gets its own thread. Your replies come back as notes, and every decision stays in Home Lab. If a canceled Case leaves its worker slot held, [release it from Workers](examples/home-lab/README.md#release-a-held-worker). [Data and privacy](docs/data-and-privacy.md) explains what a workspace stores and who receives it.
+
+New here? Try a [conversation and a Skill](examples/first-platform/README.md) with no model account, or [follow a Case](https://workchoir.github.io/workchoir/workflows.html) from question to verified outcome.
 
 Read the [release notes and upgrade instructions](CHANGELOG.md) before opening an existing installation. This experimental, single-owner release is distributed as source on GitHub.
 

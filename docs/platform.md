@@ -1,6 +1,6 @@
 # Build on WorkChoir
 
-[Run the examples](../examples/README.md) · [Read the HTTP starter](../examples/first-platform/start.mjs) · [Follow a Case through review](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade to 0.3.0](../CHANGELOG.md)
+[Run the examples](../examples/README.md) · [Read the HTTP starter](../examples/first-platform/start.mjs) · [Follow a Case through review](https://workchoir.github.io/workchoir/workflows.html) · [Upgrade to 0.4.0](../CHANGELOG.md)
 
 The public entry point for a local host is `createWorkChoir` from `workchoir`. The browser contract is the same-origin HTTP API under `/api`. Hosts own the process, state directory, trusted files and adapter settings. The browser requests work through the API. It never needs a database handle, provider credential or repository path.
 
