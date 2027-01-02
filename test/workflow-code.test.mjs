@@ -36,10 +36,11 @@ test('designer handoff produces a separately reviewable Developer patch without 
     if (attack === 'question') await writeFile(join(options.outputPath, 'result.json'), JSON.stringify({
       status: 'partial', summary: 'Waiting for a decision.', openQuestions: [{ question: 'Which audience?', blocking: true }], artifacts: [] }));
     if (attack === 'review-symlink') await symlink(protectedFile, join(options.outputPath, 'development-review.md'));
-    return { code: 0 };
+    return { code: 0, executionStopped: true };
   } };
   const prepare = createCodePreparer({ store, dataDir, domains: { repository: () => repository }, runtime });
-  const args = { agent: { id: 'developer', domainId: 'example', roleTemplateId: 'developer', provider: 'codex', runtime: 'docker-microvm', capabilities: ['code.prepare', 'context.read', 'artifact.write'] }, run: { id: 'run-example', domainId: 'example', definition: { name: 'Design implementation', objective: 'Implement the approved spec.' } }, attempt: { id: 'attempt-example' }, step: { name: 'Implement', capabilities: ['code.prepare', 'context.read', 'artifact.write'], repositoryBindingId: 'primary' }, contextPath, outputPath, prompt: 'Implement the handoff.' };
+  const launch = start => start();
+  const args = { launch, agent: { id: 'developer', domainId: 'example', roleTemplateId: 'developer', provider: 'codex', runtime: 'docker-microvm', capabilities: ['code.prepare', 'context.read', 'artifact.write'] }, run: { id: 'run-example', domainId: 'example', definition: { name: 'Design implementation', objective: 'Implement the approved spec.' } }, attempt: { id: 'attempt-example' }, step: { name: 'Implement', capabilities: ['code.prepare', 'context.read', 'artifact.write'], repositoryBindingId: 'primary' }, contextPath, outputPath, prompt: 'Implement the handoff.' };
   const response = await prepare(args);
   const record = store.get(response.preparedCaseId);
   assert.equal(record.status, 'review_ready'); assert.equal(record.decision, null);
@@ -48,7 +49,7 @@ test('designer handoff produces a separately reviewable Developer patch without 
   assert.equal(await readFile(join(source, 'greeting.mjs'), 'utf8'), original);
   assert.equal(store.list().length, 1);
   await assert.rejects(prepare(args), { code: 'code_attempt_exists' }); assert.equal(executions, 1);
-  await assert.rejects(prepare({ ...args, agent: { ...args.agent, roleTemplateId: 'designer', capabilities: ['context.read', 'artifact.write'] } }), { code: 'capability_denied', executionStopped: true });
+  await assert.rejects(prepare({ ...args, agent: { ...args.agent, roleTemplateId: 'designer', capabilities: ['context.read', 'artifact.write'] } }), { code: 'capability_denied' });
   await t.test('a changed GitHub base stops the handoff before the Developer can write', async () => {
     const live = { ...repository, release: { enabled: true, baseBranch: 'main' } };
     const prepareLive = createCodePreparer({ store, dataDir, domains: { repository: () => live }, runtime,
@@ -61,7 +62,7 @@ test('designer handoff produces a separately reviewable Developer patch without 
         },
       },
     });
-    await assert.rejects(prepareLive({ ...args, attempt: { id: 'moved-base' } }), { code: 'source_changed', executionStopped: true });
+    await assert.rejects(prepareLive({ ...args, attempt: { id: 'moved-base' } }), { code: 'source_changed' });
     assert.equal(executions, 1);
   });
   attack = 'question';

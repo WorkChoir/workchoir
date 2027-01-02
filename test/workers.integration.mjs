@@ -1,0 +1,40 @@
+import './fixtures/isolate.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright';
+import { createHomeLab } from '../examples/home-lab/server.mjs';
+import { weakText } from './fixtures/contrast.mjs';
+
+test('the owner confirms before releasing a held worker, and the Case records it', { timeout: 60_000 }, async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'wc-workers-'));
+  let app, browser;
+  t.after(async () => { await browser?.close(); await app?.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const configPath = join(dataDir, 'domains.json');
+  await writeFile(configPath, JSON.stringify({ domains: [{ id: 'site', name: 'Library site' }] }));
+  app = await createHomeLab({ dataDir, configPath, port: 0 });
+  const { record } = app.store.create({ projectId: 'site', domainId: 'site', workflowId: 'development', executor: 'codex', title: 'Trim names', objective: 'Trim whitespace.' }, 'workers-case-1');
+  app.store.update(record.id, { status: 'canceled' });
+  const lease = app.capacity.acquire(record);
+  app.capacity.recordLaunch(lease);
+  app.capacity.release(lease, true);
+
+  browser = await chromium.launch();
+  const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(6000);
+  await page.goto(app.url + '/#workers');
+  await page.getByText(/no record of this worker/).waitFor();
+  await page.getByRole('button', { name: 'Release worker', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Release worker', exact: true }).click();
+  assert.equal(app.capacity.occupied().length, 1, 'nothing happens without the confirmation');
+  assert.deepEqual(await page.evaluate(weakText), []);
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('button', { name: 'Release worker', exact: true }).click();
+  await page.getByText('The queue is empty.').waitFor();
+  await page.getByText('0 of 1 reserved').waitFor();
+  assert.deepEqual(app.capacity.occupied(), []);
+  assert.match(app.store.events(record.id).map(e => e.message).join(' '), /You released the worker\. WorkChoir had no process record to check\./);
+});

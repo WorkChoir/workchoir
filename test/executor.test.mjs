@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Store } from '../lib/store.mjs';
 import { PlatformStore } from '../lib/platform-store.mjs';
 import { ExecutionCapacity } from '../lib/execution-capacity.mjs';
+import { processGone } from '../lib/worker-process.mjs';
 import { createDemoRepository, Executor, inspectEvidence, prepareCheckout, runProcess, snapshot } from '../lib/executor.mjs';
 
 const caseInput = { projectId: 'fixture', workflowId: 'development', executor: 'demo', title: 'Trim names', objective: 'Handle surrounding whitespace.' };
@@ -392,4 +394,43 @@ test('canceling a live Case after its worker launches holds the slot', { skip: p
   await f.settled(id);
   assert.equal(f.store.get(id).status, 'canceled');
   assert.deepEqual(f.capacity.occupied().map(s => [s.runId, s.status]), [[id, 'reconciliation_required']]);
+  const [held] = f.capacity.snapshot().reservations;
+  assert.equal(held.canRelease, true);
+  assert.equal(held.process, undefined, 'process details stay on the host');
+  const request = { slotId: held.id, revision: held.revision };
+  assert.throws(() => f.capacity.releaseWorker(request), { code: 'confirmation_required' });
+  assert.throws(() => f.capacity.releaseWorker({ ...request, revision: held.revision - 1, confirmed: true }), { code: 'stale_worker' });
+  const receipt = f.capacity.releaseWorker({ ...request, confirmed: true });
+  assert.deepEqual([receipt.runId, receipt.processCheck], [id, 'gone']);
+  assert.deepEqual(f.capacity.occupied(), []);
+  assert.throws(() => f.capacity.releaseWorker({ ...request, confirmed: true }), { code: 'stale_worker' });
+});
+
+test('the owner cannot release a worker that is still running, and a missing record is stated', { skip: process.platform === 'win32' }, async t => {
+  const journal = new PlatformStore(':memory:');
+  const capacity = new ExecutionCapacity(journal);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  t.after(() => { child.kill('SIGKILL'); journal.close(); });
+  const hold = record => {
+    const lease = capacity.acquire({ id: 'case', domainId: 'site' });
+    capacity.recordLaunch(lease);
+    record(lease);
+    return capacity.release(lease, true);
+  };
+  const running = hold(lease => capacity.recordProcess(lease, child.pid));
+  const confirm = slot => capacity.releaseWorker({ slotId: slot.id, revision: slot.revision, confirmed: true });
+  assert.throws(() => confirm(running), { code: 'worker_running' });
+  assert.equal(capacity.occupied().length, 1);
+  // The same process ID with another start time belongs to a later process.
+  assert.equal(processGone({ group: child.pid, startedAt: 'Thu Jan  1 00:00:00 1970' }), true);
+  assert.equal(processGone({ group: child.pid, startedAt: null }), false);
+  child.kill('SIGKILL');
+  await exited;
+  assert.equal(confirm(running).processCheck, 'gone');
+  const unrecorded = hold(() => {});
+  assert.match(capacity.snapshot().reservations[0].reason, /no record of this worker/);
+  assert.equal(confirm(unrecorded).processCheck, 'unavailable');
+  const chat = capacity.reserveChat({ domainId: 'site' });
+  assert.throws(() => confirm(capacity.release(chat, true)), { code: 'stale_worker' }, 'sandbox workers keep their own check');
 });

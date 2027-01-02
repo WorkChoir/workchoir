@@ -124,13 +124,29 @@ test('restart and stale completion keep reservations fenced and unknown scope bl
   const b = capacity.acquire({id:'new',domainId:'one'});
   assert.throws(()=>capacity.release(a), /no longer holds/);
   const c = capacity.acquire({id:'parallel',domainId:'two'});
+  capacity.recordLaunch(b); capacity.recordLaunch(c);
   const recovered = new ExecutionCapacity(store);
+  assert.equal(recovered.occupied().length, 2);
   assert.ok(recovered.occupied().every(s=>s.status==='reconciliation_required'));
   assert.equal(recovered.acquire({id:'third',domainId:'three'}),null);
   assert.notEqual(b.id,c.id);
   assert.throws(() => capacity.release(b), /no longer holds/);
   configure(recovered,2,2,true);
   assert.equal(recovered.conflict({domainId:'two'}).reason,'paused');
+});
+
+test('a restart frees a Case slot only with proof that no worker launched', t => {
+  const { store, capacity } = setup(t);
+  const unlaunched = capacity.acquire({ id:'case', domainId:'one' });
+  const reopened = new ExecutionCapacity(store);
+  assert.deepEqual(reopened.occupied(), []);
+  // The earlier process lost its reservation and can no longer launch.
+  assert.throws(() => capacity.recordLaunch(unlaunched), { code:'stale_attempt' });
+  const older = reopened.acquire({ id:'older', domainId:'one' });
+  // Reservations written by an earlier version have no launch record.
+  store.put('workflowSlots', { ...older, launchedAt:undefined }, older.revision);
+  const [held] = new ExecutionCapacity(store).occupied();
+  assert.equal(held.status, 'reconciliation_required');
 });
 
 test('reopening a paused host restores only work that never held a reservation', async t => {
@@ -155,7 +171,7 @@ test('reopening a paused host restores only work that never held a reservation',
     assert.equal(reopened.capacity.snapshot().effectiveLimit, 1);
     assert.equal(reopened.store.get(waiting.id).status, 'queued');
     assert.equal(reopened.store.get(claimed.id).status, 'interrupted');
-    assert.equal(reopened.capacity.occupied()[0].status, 'reconciliation_required');
+    assert.deepEqual(reopened.capacity.occupied(), [], 'no worker had launched');
     assert.deepEqual(reopened.executor.queue, [waiting.id]);
     assert.equal(reopened.executor.active, null);
   } finally { await reopened.close(); }

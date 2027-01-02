@@ -102,7 +102,7 @@ test('topic review opens one Developer case with feedback, then waits for verifi
     assert.deepEqual([...input.executionCapabilities].sort(), ['artifact.write', 'context.read', 'social.draft']);
     const socialDrafts = [{ channel: 'X', text: 'What makes a handoff work? ' + url }, { channel: 'LinkedIn', text: 'My new article on handovers. ' + url }];
     await writeFile(join(input.outputPath, 'result.json'), JSON.stringify({ status: 'completed', summary: 'Two drafts', socialDrafts }));
-    return { code: 0 };
+    return { code: 0, executionStopped: true };
   } };
   const activities = createWorkflowActivities({ service: f.workflows, dataDir: f.dir, runtime });
   const claim = activities.claimWorkflowStep(runId);

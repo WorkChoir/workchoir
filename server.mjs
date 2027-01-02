@@ -415,6 +415,15 @@ export async function createWorkChoir(options = {}) {
           }
           json(response, 200, { released: true }); return;
         }
+        if (request.method === 'POST' && pathname === '/api/capacity/release') {
+          const input = await body(request);
+          const receipt = platformStore.command(request.headers['idempotency-key'], { operation: 'capacity.release', input }, () => capacity.releaseWorker(input ?? {}));
+          const { runId, processCheck } = receipt.result;
+          if (!receipt.duplicate && store.list().some(record => record.id === runId)) store.recordEvent(runId, 'You released the worker. ' +
+            (processCheck === 'gone' ? 'WorkChoir confirmed that its process group had ended.' : 'WorkChoir had no process record to check.'));
+          executor.drain();
+          json(response, 200, { released: true, processCheck }); return;
+        }
         const workspace = pathname.match(/^\/api\/domains\/([a-z0-9-]+)\/(planning|guide|tickets|documentation|conversations)(?:\/([a-z-]+))?$/);
         if (workspace) {
           const [, domainId, area, action] = workspace;

@@ -96,7 +96,7 @@ A confirmed stop before a push can be archived. If the push, a local change or t
 
 - **Merge reported · needs verification** means GitHub reported a merge and WorkChoir lacks matching Evidence. Open the change to inspect its PR. For incomplete older records, choose **Plan again from current main** when offered. This starts new read-only research and design. You keep the original history and approve the new plan separately.
 - A verified merge still counts when local synchronization needs attention. Each new preparation checks that its isolated checkout includes the previous merge.
-- **Workers** shows queued questions and unconfirmed reservations. Use the offered check to inspect a Worker. A question that was never sent can resume when capacity returns. A call that might have started needs an explicit retry.
+- **Workers** shows queued questions and unconfirmed reservations. Use the offered check to inspect a Worker, or [release one held by a Case](#release-a-held-worker). A question that was never sent can resume when capacity returns. A call that might have started needs an explicit retry.
 - **Conflicting work history** means WorkChoir cannot safely select a continuation. Open the Work thread to compare the records. Dependent actions wait for manual repair.
 - **Sources disagree** on a Backlog card keeps both observations visible. With no controlling Case, look in **Waiting or review**. Choose the supporting source when adding an Idea. See [Backlog sync](../../docs/backlog-sync.md).
 
@@ -234,6 +234,12 @@ A queued Case and its graph show whether another job is using the worker or the 
 If a local Docker Guide sandbox fails during creation, WorkChoir checks whether Docker reports that exact sandbox missing and lists its provisioning environment in the local inventory. Only an unobserved attempt that never reached the provider qualifies for automatic recovery. The host checks again while work waits. **Check worker** requests the same verification immediately. It never stops a VM or starts a duplicate Case.
 
 If Docker is unavailable, the inventory is inconsistent or an Agent might have run, the reservation remains in place. Inspect the host using `npm run status -- --json` and Docker Sandboxes. Elapsed time alone cannot establish that an Agent stopped.
+
+#### Release a held worker
+
+A live Case runs Codex directly on your computer. If you cancel it or it times out after Codex launched, **Workers** holds the slot because a leftover process could still be running. Cancel it before the launch and the slot is free at once.
+
+Look for leftover Codex processes, then choose **Release worker** and confirm. WorkChoir first checks the process group it recorded at launch and refuses while that is running. It cannot find a process that left the group. If it has no record, for example for a slot held by an earlier version, the release rests on your confirmation alone, and **Workers** says so. The Case history keeps the release.
 
 Worker reservations are shared with standalone preparation. Domain steps allow twenty minutes and at most two owner-requested rework cycles; owner-review waits release the slot. Uncertain termination requires reconciliation before reuse. These limits are not a hard model-spending cap. Follow the [Agent runtime guide](../../agent-runtime.md) for native setup, the pinned Codex template/kit, supported `sbx` version and measured transport checks; Docker Desktop alone is insufficient. Readiness reports prerequisites, while successful inference, containment and recovery require separate live evidence.
 
@@ -481,6 +487,7 @@ The UI uses same-origin JSON endpoints. The server validates loopback host/origi
 | `GET /api/cases/:id/context/:index` | Authenticated download of one original file as an attachment; index comes from `contextBundle.files` |
 | `GET /api/cases/:id/patch` | Download the stored review patch |
 | `POST /api/capacity/check-guide` | Send a queued `caseId` and its `queue.revision` when `queue.canCheck` is true. Recheck a failed local Guide sandbox creation. |
+| `POST /api/capacity/release` | For a reservation with `canRelease`, send `slotId`, `revision` and `confirmed: true`. Returns 409 while its recorded process is running. |
 | `POST /api/cases/:id/cancel` | `expectedRevision` |
 | `POST /api/cases/:id/review` | `choice` (`accept` or `rework`), `expectedRevision`, `actionDigest`, optional `note` |
 | `POST /api/cases/:id/apply` | `expectedRevision`, `actionDigest`; applies an accepted Development patch to its configured local repository |

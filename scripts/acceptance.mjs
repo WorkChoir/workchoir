@@ -85,7 +85,7 @@ function syntheticRuntime(steps, calls) {
       result.artifacts.push({ path, mediaType: 'text/markdown' });
     }
     await writeFile(join(input.outputPath, 'result.json'), JSON.stringify(result));
-    return { code: 0 };
+    return { code: 0, executionStopped: true };
   }
   // Production activities sanitize runtime errors. Retain the local assertion
   // for this CLI so a contract mismatch points to the specific check.

@@ -27,7 +27,7 @@ async function fixture(t, options = {}) {
 }
 const output = { status: 'completed', summary: 'A reviewable content proposal', artifacts: [{ path: 'proposal.md', mediaType: 'text/markdown' }] };
 function writer(change = async () => {}) {
-  return { async execute(agent, input) { await writeFile(join(input.outputPath, 'proposal.md'), '# Proposal\n\nSynthetic content.\n'); await writeFile(join(input.outputPath, 'result.json'), JSON.stringify(output)); await change(input); return { code: 0 }; } };
+  return { async execute(agent, input) { await writeFile(join(input.outputPath, 'proposal.md'), '# Proposal\n\nSynthetic content.\n'); await writeFile(join(input.outputPath, 'result.json'), JSON.stringify(output)); await change(input); return { code: 0, executionStopped: true }; } };
 }
 
 function proposedLayout(title, background = '#ffffff') {
@@ -161,6 +161,19 @@ test('missing code bridge and changed binding block dispatch and release unused 
   f.store.put('domains', { ...domain, resources: domain.resources.map(resource => ({ ...resource, bindingDigest: 'replacement-binding' })) }, domain.revision);
   const blocked = activities.claimWorkflowStep(next.id);
   assert.equal(blocked.status, 'blocked'); assert.equal(f.store.get('workflowSlots', 'global').attemptId, null);
+});
+
+test('a runtime that does not confirm a stop holds the slot, and Workers says why', async t => {
+  for (const reply of [{ code: 0 }, { code: 0, executionStopped: false }]) {
+    const f = await fixture(t);
+    const activities = createWorkflowActivities({ ...f, runtime: { execute: async () => reply } });
+    const claim = await activities.claimWorkflowStep(f.run.id);
+    const result = await activities.executeWorkflowStep({ runId: f.run.id, attemptId: claim.attempt.id });
+    assert.equal(result.status, 'reconciliation_required');
+    const [held] = f.service.capacity.snapshot().reservations;
+    assert.match(held.reason, /did not confirm that the worker stopped/);
+    assert.ok(!held.canRelease);
+  }
 });
 
 test('lost execution response retains global capacity and never automatically repeats a model invocation', async t => {
